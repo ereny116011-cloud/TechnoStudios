@@ -2653,6 +2653,7 @@
 
         function handleUserLogout() {
             stopDeviceReading();
+            if (deviceListTimer) { clearInterval(deviceListTimer); deviceListTimer = null; }
             userDevices = [];
             currentDevice = null;
             localStorage.removeItem('fireeye_user');
@@ -2717,9 +2718,17 @@
 
             userDevices = Array.isArray(user.devices) ? user.devices : [];
             const remembered = localStorage.getItem('fireeye_selected_device');
-            currentDevice = deviceByKey(remembered) || userDevices[0] || null;
+            currentDevice = deviceByKey(remembered) || pickDefaultDevice(userDevices);
+            // Hatirlanan cihaz hic veri almadiysa (eski/olu kayit) canli olana gec.
+            if (currentDevice && !lastSeenMs(currentDevice)) {
+                const freshest = pickDefaultDevice(userDevices);
+                if (freshest && lastSeenMs(freshest) > 0) currentDevice = freshest;
+            }
             renderDeviceSelect();
             startDeviceReading(currentDevice);
+            // Cihaz listesi sayfa acikken degisebilir; 60 sn'de bir tazele.
+            if (deviceListTimer) clearInterval(deviceListTimer);
+            deviceListTimer = setInterval(refreshUserDevices, 60000);
             refresh2faStatus();
         }
 
@@ -3176,6 +3185,7 @@
         let userDevices = [];
         let currentDevice = null;
         let devicePollTimer = null;
+        let deviceListTimer = null;
         let lastLiveSig = '';
         let alarmToastShown = false;
 
@@ -3223,12 +3233,52 @@
             userDevices.forEach(d => {
                 const opt = document.createElement('option');
                 opt.value = d.deviceKey;
-                opt.textContent = d.name || d.deviceKey;
+                // Ayni isimli cok cihaz olabildigi icin anahtarin son 6 hanesi eklenir.
+                const tail = (d.deviceKey || '').slice(-6);
+                const seen = lastSeenMs(d);
+                opt.textContent = (d.name || d.deviceKey) + ' · ' + tail + (seen ? '' : ' (veri yok)');
                 select.appendChild(opt);
             });
             if (currentDevice && deviceByKey(currentDevice.deviceKey)) {
                 select.value = currentDevice.deviceKey;
             }
+        }
+
+        // Sunucudaki "lastSeenAt" degeri UTC ve "YYYY-MM-DD HH:MM:SS" biciminde.
+        function lastSeenMs(d) {
+            if (!d || !d.lastSeenAt) return 0;
+            const t = Date.parse(String(d.lastSeenAt).replace(' ', 'T') + 'Z');
+            return isNaN(t) ? 0 : t;
+        }
+
+        // Varsayilan olarak en son veri gonderEN cihazi sec (id sirasina gore degil).
+        function pickDefaultDevice(list) {
+            if (!Array.isArray(list) || !list.length) return null;
+            let best = list[0];
+            for (const d of list) {
+                if (lastSeenMs(d) > lastSeenMs(best)) best = d;
+            }
+            return best;
+        }
+
+        // Cihaz listesini sunucudan tazeler (yeni cihaz eklendiginde panel kendini gunceller).
+        async function refreshUserDevices() {
+            try {
+                const res = await apiFetch('/me');
+                if (!res.ok) return;
+                const data = await res.json().catch(() => ({}));
+                if (!data.success || !data.user) return;
+                const list = Array.isArray(data.user.devices) ? data.user.devices : [];
+                if (!list.length) return;
+                userDevices = list;
+                syncStoredDevices();
+                renderDeviceSelect();
+                if (!currentDevice || !deviceByKey(currentDevice.deviceKey)) {
+                    startDeviceReading(pickDefaultDevice(userDevices));
+                } else {
+                    currentDevice = deviceByKey(currentDevice.deviceKey);
+                }
+            } catch (e) {}
         }
 
         // localStorage'daki kullanıcı kaydını güncel cihaz listesiyle eşitler.
