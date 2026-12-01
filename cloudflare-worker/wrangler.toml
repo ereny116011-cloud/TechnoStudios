@@ -23,7 +23,7 @@ binding = "AI"
 # Değiştirirsen esp32_ornek_firmware.ino içindeki DEVICE_SECRET'ı da aynı yap.
 
 # APK dosyaları Cloudflare Worker'a 100MB sınırına takılmadan gelebilir (ücretsiz plan
-# istek gövdesi sınırı 100MB'dur; FireEye APK'sı ~15MB'dır). Dosya Worker'a POST edilir,
+# istek gövdesi sınırı 100MB'dir; FireEye APK'sı ~15MB'dır). Dosya Worker'a POST edilir,
 # Worker da Wasmer Edge volume'a (S3 uyumlu) yazar; site kendi adresinden servis eder.
 # S3 erişimi için gereken gizli değerler:
 #   wrangler secret put WASMER_S3_ENDPOINT      # "wasmer app volume credentials" çıktısındaki endpoint
@@ -44,15 +44,13 @@ binding = "AI"
 #   wrangler secret put GITHUB_CLIENT_ID
 #   wrangler secret put GITHUB_CLIENT_SECRET
 
-# Şifre sıfırlama / şifre değişikliği bildirim e-postaları AgentMail üzerinden gönderilir.
-# 1) AgentMail'de bir inbox oluştur (docs.agentmail.to), inbox_id'ni kopyala.
-# 2) AgentMail Console'dan bir API key oluştur.
-# 3) İkisini de secret olarak ekle (terminalde):
-#    wrangler secret put AGENTMAIL_API_KEY
-#    wrangler secret put AGENTMAIL_INBOX_ID   (inbox_id değeri)
+# Şifre sıfırlama / şifre değişikliği bildirim e-postaları Maileroo üzerinden gönderilir.
+# 1) Maileroo'da bir hesap oluştur, API key (Sending Key) oluştur.
+# 2) Key'i wrangler secret olarak ekle: wrangler secret put MAILEROO_API_KEY
+#    # Maileroo API key yeterli (inbox gerekmez).
+
 [vars]
-# E-postalardaki "gönderen" adresi artık AgentMail inbox'ından gelir; bu satır artık kullanılmıyor.
-# RESEND_FROM_EMAIL = "FireEye <no-reply@technoweb.win>"
 SUPPORT_EMAIL = "technostudios11@gmail.com"
+MAILEROO_FROM = "no-reply@technoweb.win"
 # Sitenin kendi adresi — APK indirme bağlantıları buna göre kurulur:
 SITE_BASE_URL = "https://www.technoweb.win"

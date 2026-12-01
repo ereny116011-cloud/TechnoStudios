@@ -1,13 +1,33 @@
 const CORS = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Device-Token, X-Device-Secret',
+    'Access-Control-Max-Age': '86400',
 };
 
+// Zaman acinindan bagimsiz (timing-safe) metin karsilastirmasi
+function timingSafeEqualStr(a, b) {
+    const x = String(a == null ? '' : a);
+    const y = String(b == null ? '' : b);
+    if (x.length !== y.length) return false;
+    let diff = 0;
+    for (let i = 0; i < x.length; i++) diff |= x.charCodeAt(i) ^ y.charCodeAt(i);
+    return diff === 0;
+}
+
 function json(data, status = 200) {
+
     return new Response(JSON.stringify(data), {
         status,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS },
+        headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'X-Content-Type-Options': 'nosniff',
+            'X-Frame-Options': 'DENY',
+            'Referrer-Policy': 'strict-origin-when-cross-origin',
+            'Cache-Control': 'no-store',
+            ...CORS,
+        },
+
     });
 }
 
@@ -29,7 +49,11 @@ function isAdmin(request, env) {
     const pass = decoded.slice(sep + 1);
     const expectedUser = env.ADMIN_USER || 'TechnoStudios11';
     const expectedPass = env.ADMIN_PASS || 'giradmine';
-    return user === expectedUser && pass === expectedPass;
+    // Zaman acinindan bagimsiz karsilastirma (timing attack korumasi).
+    const okUser = timingSafeEqualStr(user, expectedUser);
+    const okPass = timingSafeEqualStr(pass, expectedPass);
+    return okUser && okPass;
+
 }
 
 // GitHub OAuth dönüş adresini güvenli bir site adresine indirger (açık yönlendirmeyi önler).
@@ -333,7 +357,9 @@ async function verifyDeviceRequest(request, env, device) {
     const incoming = (request.headers.get('X-Device-Token') || '').trim();
     if (device.token_hash) {
         if (!incoming) return false;
-        return (await sha256Hex(incoming)) === device.token_hash;
+        const incomingHash = await sha256Hex(incoming);
+        return timingSafeEqualStr(incomingHash, device.token_hash);
+
     }
     const legacy = (request.headers.get('X-Device-Secret') || '').trim();
     return !!legacy && legacy === (env.DEVICE_SECRET || 'fireeye-device-2026');
@@ -409,59 +435,36 @@ async function issueVerificationEmail(request, env, user, redirectBase) {
     return { sent, verifyUrl };
 }
 
-// AgentMail ile e-posta gönderir. inbox_id zorunludur; 'from' adresi inbox'tan gelir.
-// AGENTMAIL_INBOX_ID e-posta adresi olarak tanımlanmışsa (örn. mail@technoweb.win)
 // inbox listeden otomatik bulunur.
 // Başarılıysa true, başarısızsa false döner; hata fırlatmaz (çağıranın akışını bozmaz).
-async function agentMailInboxId(env) {
-    const configured = String(env.AGENTMAIL_INBOX_ID || '').trim();
-    if (!configured) return '';
-    // E-posta adresi biçimindeyse inbox listesinden ID'yi bul.
-    if (configured.includes('@')) {
-        try {
-            const res = await fetch('https://api.agentmail.to/v0/inboxes', {
-                headers: { 'Authorization': `Bearer ${env.AGENTMAIL_API_KEY}` },
-            });
-            if (res.ok) {
-                const list = await res.json();
-                const arr = Array.isArray(list) ? list : (list.inboxes || list.data || []);
-                const found = arr.find(x => (x.inbox_id || x.id || x.email || '') === configured || (x.email || '') === configured);
-                if (found) return found.inbox_id || found.id || configured;
-            }
-        } catch (e) {
-            console.error('AgentMail inbox listesi hatası:', e && e.message);
-        }
-    }
-    return configured;
-}
-
 async function sendEmail(env, to, subject, html, text) {
-    if (!env.AGENTMAIL_API_KEY || !env.AGENTMAIL_INBOX_ID) return false;
+    const apiKey = String(env.MAILEROO_API_KEY || '').trim();
+    const fromAddr = String(env.MAILEROO_FROM || 'no-reply@technoweb.win').trim();
+    if (!apiKey) return false;
     try {
-        const inboxId = await agentMailInboxId(env);
-        if (!inboxId) return false;
-        const res = await fetch(`https://api.agentmail.to/v0/inboxes/${encodeURIComponent(inboxId)}/messages/send`, {
+        const res = await fetch('https://smtp.maileroo.com/api/v2/emails', {
             method: 'POST',
             headers: {
-                'Authorization': `Bearer ${env.AGENTMAIL_API_KEY}`,
+                'Authorization': `Bearer ${apiKey}`,
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-                to: [to],
+                from: { address: fromAddr, display_name: 'TechnoStudios' },
+                to: [{ address: to }],
                 subject,
                 html,
-                ...(text ? { text } : {}),
+                ...(text ? { plain: text } : {}),
             }),
         });
         const bodyText = await res.text().catch(() => '');
         if (!res.ok) {
-            console.error('AgentMail hatası:', res.status, bodyText);
+            console.error('Maileroo e-posta hatası:', res.status, bodyText);
             return false;
         }
-        console.log('AgentMail kabul etti, cevap:', res.status, bodyText);
+        console.log('Maileroo kabul etti, cevap:', res.status, bodyText);
         return true;
     } catch (e) {
-        console.error('AgentMail istek hatası:', e && e.message);
+        console.error('Maileroo e-posta istek hatası:', e && e.message);
         return false;
     }
 }
@@ -1692,6 +1695,7 @@ export default {
                     headers: {
                         'Content-Type': row.mime_type || 'image/jpeg',
                         'Cache-Control': 'public, max-age=31536000, immutable',
+                        'X-Content-Type-Options': 'nosniff',
                         ...CORS,
                     },
                 });
@@ -2044,7 +2048,7 @@ export default {
                 // Cihaz kaydı, kullanıcı cihazı eşleştirdiğinde oluşturulur.
                 // Böylece hesapta boş "Cihaz 1" kayıtları birikmez.
 
-                // Hoş geldin + e-posta doğrulama maili (Resend yapılandırılmamışsa sessizce geçer).
+                // Hoş geldin + e-posta doğrulama maili (Maileroo yapılandırılmamışsa sessizce geçer).
                 let verifySent = false;
                 try {
                     verifySent = (await issueVerificationEmail(request, env, { id: userId, email, full_name: fullName }, body.redirect || '')).sent;
@@ -2396,7 +2400,7 @@ export default {
             }
 
             // --- /forgot-password --- (herkese açık: kullanıcı e-postasını girer, hesap varsa
-            // Resend üzerinden gerçek bir sıfırlama bağlantısı e-postayla gönderilir.) ---
+            // Maileroo üzerinden gerçek bir sıfırlama bağlantısı e-postayla gönderilir.) ---
             if (url.pathname === '/forgot-password' && request.method === 'POST') {
                 const body = await request.json().catch(() => ({}));
                 const email = (body.email || '').trim().toLowerCase();
@@ -2410,7 +2414,7 @@ export default {
                 if (!/^https?:\/\//.test(resetBaseUrl) || resetBaseUrl.length > 500) {
                     return json({ success: false, message: 'Geçersiz sayfa adresi.' }, 400);
                 }
-                if (!env.AGENTMAIL_API_KEY || !env.AGENTMAIL_INBOX_ID) {
+                if (!env.MAILEROO_API_KEY) {
                     return json({ success: false, message: 'Sunucu yapılandırma hatası: e-posta servisi tanımlı değil.' }, 500);
                 }
 
@@ -2444,7 +2448,7 @@ export default {
                             note: 'Bu talebi sen yapmadıysan bu e-postayı güvenle yok sayabilirsin; şifren değişmeyecek.',
                         }),
                         `Merhaba,\n\nFireEye şifre sıfırlama bağlantın (30 dakika geçerli):\n${resetLink}\n\nBu talebi sen yapmadıysan bu e-postayı yok sayabilirsin.`);
-                    console.log('[forgot-password] sendEmail sonucu:', emailSent, '| AGENTMAIL_API_KEY var mı:', !!env.AGENTMAIL_API_KEY, '| inbox:', env.AGENTMAIL_INBOX_ID);
+                    console.log('[forgot-password] sendEmail sonucu:', emailSent, '| MAILEROO_API_KEY var mı:', !!env.MAILEROO_API_KEY, '| inbox:', null);
                 }
 
                 return json({ success: true, message: 'Eğer bu e-posta ile bir hesap varsa, sıfırlama bağlantısı gönderildi.' });
@@ -2532,6 +2536,56 @@ export default {
                 if (!res.meta.changes) return json({ error: 'Kullanıcı bulunamadı.' }, 404);
 
                 return json({ status: 'ok', tempPassword });
+            }
+
+            // --- /admin/send-email --- (admin: panelden istediği adrese e-posta gönderir) ---
+            if (url.pathname === '/admin/send-email' && request.method === 'POST') {
+                if (!(await isAdmin(request, env))) {
+                    return json({ error: 'Yetkisiz.' }, 401);
+                }
+
+                const body = await request.json().catch(() => ({}));
+                const to = (body.to || '').trim().toLowerCase().slice(0, 160);
+                const subject = (body.subject || '').trim().slice(0, 200);
+                const message = (body.message || '').trim().slice(0, 8000);
+
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+                    return json({ success: false, message: 'Geçerli bir alıcı e-posta adresi girin.' }, 400);
+                }
+                if (!subject) return json({ success: false, message: 'Konu gerekli.' }, 400);
+                if (!message) return json({ success: false, message: 'Mesaj gerekli.' }, 400);
+                if (!env.MAILEROO_API_KEY) {
+                    return json({ success: false, message: 'E-posta servisi yapılandırılmamış.' }, 503);
+                }
+
+                const sent = await sendEmail(env, to, subject,
+                    emailLayout({
+                        preheader: subject,
+                        icon: '&#9993;&#65039;',
+                        heading: escapeHtml(subject),
+                        intro: escapeHtml(message).replace(/\n/g, '<br>'),
+                        greeting: 'Merhaba,',
+                        signature: 'FireEye ekibi',
+                        note: 'Bu e-posta FireEye yönetim panelinden gönderildi.',
+                    }),
+                    message
+                );
+
+                if (!sent) {
+                    return json({ success: false, message: 'E-posta gönderilemedi. Lütfen tekrar deneyin.' }, 502);
+                }
+                return json({ success: true, message: 'E-posta gönderildi.' });
+            }
+
+            // --- /admin/contact-messages --- (admin: iletişim formundan gelen son mesajları listeler) ---
+            if (url.pathname === '/admin/contact-messages' && request.method === 'GET') {
+                if (!(await isAdmin(request, env))) {
+                    return json({ error: 'Yetkisiz.' }, 401);
+                }
+                const { results } = await env.DB.prepare(
+                    'SELECT id, name, email, subject, message, created_at FROM contact_messages ORDER BY id DESC LIMIT 50'
+                ).all();
+                return json({ success: true, messages: results || [] });
             }
 
             // --- /user/update-credentials --- (ilk girişte zorunlu e-posta/şifre değişimi) ---

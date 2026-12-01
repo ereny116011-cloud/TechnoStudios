@@ -1551,6 +1551,7 @@
             <button class="tab-trigger" onclick="switchTab(event, 'changelog')" data-i18n="tabChangelog">Sürüm Notları</button>
             <button id="deviceTabBtn" class="tab-trigger" onclick="switchTab(event, 'device')" style="display:none;" data-i18n="tabDevice">Cihazım</button>
             <button id="accountsTabBtn" class="tab-trigger" onclick="switchTab(event, 'accounts')" style="display:none;" data-i18n="tabAccounts">Hesaplar</button>
+            <button id="emailTabBtn" class="tab-trigger" onclick="switchTab(event, 'email')" style="display:none;" data-i18n="tabEmail">E-posta</button>
         </div>
 
         <!-- İndir Sekmesi -->
@@ -1878,6 +1879,33 @@
 
                 <h3 style="color: var(--accent); margin: 24px 0 12px;" data-i18n="registeredAccounts">Kayıtlı Hesaplar</h3>
                 <div id="userListContainer" class="comments-list"></div>
+            </div>
+        </div>
+
+        <!-- E-posta Sekmesi (yalnızca admin girişinde görünür) -->
+        <div id="email" class="tab-pane">
+            <div id="adminEmailPanelBox" style="background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; max-width: 880px; margin: 0 auto;">
+                <h3 style="color: var(--accent); margin-bottom: 15px;" data-i18n="adminEmailTitle">E-posta Gönder</h3>
+                <form onsubmit="handleAdminSendEmail(event)" style="display: flex; flex-direction: column; gap: 12px;">
+                    <div class="form-group">
+                        <label data-i18n="emailRecipientLabel">Alıcı E-posta</label>
+                        <input type="email" id="adminEmailTo" class="form-control" placeholder="ornek@eposta.com" data-i18n-placeholder="emailPlaceholder" required>
+                    </div>
+                    <div class="form-group">
+                        <label data-i18n="emailSubjectLabel">Konu</label>
+                        <input type="text" id="adminEmailSubject" class="form-control" placeholder="FireEye — Bilgilendirme" data-i18n-placeholder="emailSubjectPlaceholder" required>
+                    </div>
+                    <div class="form-group">
+                        <label data-i18n="emailBodyLabel">Mesaj</label>
+                        <textarea id="adminEmailBody" class="form-control" rows="6" placeholder="Mesajınızı yazın..." data-i18n-placeholder="emailBodyPlaceholder" required></textarea>
+                    </div>
+                    <button type="submit" class="main-cta" data-i18n="emailSendBtn">E-postayı Gönder</button>
+                    <p id="adminEmailStatus" style="font-size: 0.85rem; color: var(--text-secondary); margin: 0;"></p>
+                </form>
+
+                <h3 style="color: var(--accent); margin: 24px 0 12px;" data-i18n="contactInboxTitle">Destek Formu Mesajları</h3>
+                <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 12px;" data-i18n="contactInboxHint">İletişim formundan gelen son mesajlar. "Yanıtla" ile alıcıyı ve konuyu forma doldur.</p>
+                <div id="contactMessagesContainer" class="comments-list"></div>
             </div>
         </div>
 
@@ -3680,6 +3708,79 @@
             }
         }
 
+        async function handleAdminSendEmail(e) {
+            e.preventDefault();
+            const to = document.getElementById('adminEmailTo').value.trim();
+            const subject = document.getElementById('adminEmailSubject').value.trim();
+            const message = document.getElementById('adminEmailBody').value.trim();
+            const statusEl = document.getElementById('adminEmailStatus');
+            if (!to || !subject || !message) return;
+            statusEl.textContent = feText('emailSending');
+            try {
+                const res = await fetch(WORKER_BASE + '/admin/send-email', {
+                    method: 'POST',
+                    headers: Object.assign({ 'Content-Type': 'application/json' }, getAdminAuthHeader()),
+                    body: JSON.stringify({ to, subject, message })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data.success) throw new Error(data.message || feText('requestFailed'));
+                statusEl.textContent = feText('emailSent');
+                document.getElementById('adminEmailBody').value = '';
+            } catch (err) {
+                statusEl.textContent = feText('emailSendFailed') + ' ' + err.message;
+            }
+        }
+
+        async function loadContactMessages() {
+            const container = document.getElementById('contactMessagesContainer');
+            if (!container) return;
+            try {
+                const res = await fetch(WORKER_BASE + '/admin/contact-messages', { headers: getAdminAuthHeader() });
+                const data = await res.json().catch(() => ({}));
+                renderContactMessages(Array.isArray(data.messages) ? data.messages : []);
+            } catch (err) {
+                container.innerHTML = '<p style="color: var(--text-secondary);">' + feText('contactMsgLoadFailed') + '</p>';
+            }
+        }
+
+        function renderContactMessages(messages) {
+            const container = document.getElementById('contactMessagesContainer');
+            if (!container) return;
+            container.innerHTML = '';
+            if (messages.length === 0) {
+                container.innerHTML = '<p style="color: var(--text-secondary);">' + feText('contactMsgEmpty') + '</p>';
+                return;
+            }
+            messages.forEach((m) => {
+                const card = document.createElement('div');
+                card.className = 'comment-card';
+                card.innerHTML = `
+                    <div class="comment-header">
+                        <span class="comment-author">${escapeHtml(m.name)}</span>
+                        <span class="comment-date">${escapeHtml(m.created_at || '')}</span>
+                    </div>
+                    <p class="comment-text">${escapeHtml(m.email)} · ${escapeHtml(m.subject || '')}</p>
+                    <p class="comment-text">${escapeHtml(m.message || '')}</p>
+                    <div class="user-card-actions">
+                        <button class="admin-delete-btn" style="background: var(--accent); border-color: var(--accent); color: #fff;" onclick="fillEmailFromContact(this)" data-email="${escapeHtml(m.email)}" data-subject="${escapeHtml(m.subject || '')}">${feText('contactMsgReply')}</button>
+                    </div>
+                `;
+                container.appendChild(card);
+            });
+        }
+
+        function fillEmailFromContact(btn) {
+            const email = btn.getAttribute('data-email') || '';
+            const subject = btn.getAttribute('data-subject') || '';
+            const toEl = document.getElementById('adminEmailTo');
+            const subjEl = document.getElementById('adminEmailSubject');
+            if (toEl) toEl.value = email;
+            if (subjEl) subjEl.value = 'Re: ' + subject;
+            const bodyEl = document.getElementById('adminEmailBody');
+            if (bodyEl) bodyEl.focus();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
         // Bir sekmeyi (pane) ve ilgili sekme butonunu programatik olarak açar.
         function activateTab(tabId) {
             document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
@@ -3726,11 +3827,13 @@
             document.body.classList.add('admin-mode');
             document.getElementById('adminStatusIndicator').style.display = 'inline-flex';
             document.getElementById('accountsTabBtn').style.display = 'inline-flex';
+            document.getElementById('emailTabBtn').style.display = 'inline-flex';
             document.getElementById('adminPanelBox').style.display = 'block';
             document.getElementById('adminScreenshotBox').style.display = 'block';
             renderComments();
             renderScreenshots();
             loadUsers();
+            loadContactMessages();
         }
 
         function logoutAdmin(silent) {
@@ -3740,6 +3843,7 @@
             document.body.classList.remove('admin-mode');
             document.getElementById('adminStatusIndicator').style.display = 'none';
             document.getElementById('accountsTabBtn').style.display = 'none';
+            document.getElementById('emailTabBtn').style.display = 'none';
             document.getElementById('adminPanelBox').style.display = 'none';
             document.getElementById('adminScreenshotBox').style.display = 'none';
             renderComments();
@@ -4465,6 +4569,22 @@
                 jsonLdDescription: 'Akıllı yangın algılama ve erken uyarı sistemi. Ortam sıcaklığı ve duman verisini anlık izler.',
 
                 adminExitAlert: 'Admin modundan çıkıldı.',
+                tabEmail: 'E-posta',
+                adminEmailTitle: 'E-posta Gönder',
+                emailRecipientLabel: 'Alıcı E-posta',
+                emailSubjectLabel: 'Konu',
+                emailBodyLabel: 'Mesaj',
+                emailSubjectPlaceholder: 'FireEye — Bilgilendirme',
+                emailBodyPlaceholder: 'Mesajınızı yazın...',
+                emailSendBtn: 'E-postayı Gönder',
+                emailSending: 'Gönderiliyor...',
+                emailSent: 'E-posta gönderildi.',
+                emailSendFailed: 'E-posta gönderilemedi:',
+                contactInboxTitle: 'Destek Formu Mesajları',
+                contactInboxHint: 'İletişim formundan gelen son mesajlar. "Yanıtla" ile alıcıyı ve konuyu forma doldur.',
+                contactMsgReply: 'Yanıtla',
+                contactMsgEmpty: 'Henüz iletişim mesajı yok.',
+                contactMsgLoadFailed: 'İletişim mesajları yüklenemedi.',
                 userLoadFailed: 'Hesap listesi yüklenemedi.',
                 noUsers: 'Henüz hesap yok.',
                 userStatusReset: 'Şifre sıfırlama istedi',
@@ -4770,6 +4890,22 @@
                 jsonLdDescription: 'Smart fire detection and early warning system. Tracks ambient temperature and smoke in real time.',
 
                 adminExitAlert: 'Exited admin mode.',
+                tabEmail: 'Email',
+                adminEmailTitle: 'Send Email',
+                emailRecipientLabel: 'Recipient Email',
+                emailSubjectLabel: 'Subject',
+                emailBodyLabel: 'Message',
+                emailSubjectPlaceholder: 'FireEye — Information',
+                emailBodyPlaceholder: 'Type your message...',
+                emailSendBtn: 'Send Email',
+                emailSending: 'Sending...',
+                emailSent: 'Email sent.',
+                emailSendFailed: 'Could not send the email:',
+                contactInboxTitle: 'Support Form Messages',
+                contactInboxHint: 'Recent messages from the contact form. Use "Reply" to fill the recipient and subject.',
+                contactMsgReply: 'Reply',
+                contactMsgEmpty: 'No contact messages yet.',
+                contactMsgLoadFailed: 'Could not load contact messages.',
                 userLoadFailed: 'Could not load the account list.',
                 noUsers: 'No accounts yet.',
                 userStatusReset: 'Requested a password reset',
