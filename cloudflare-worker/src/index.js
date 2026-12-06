@@ -230,6 +230,190 @@ let deviceCodeColumnReady = false;async function ensureDeviceCodeColumn(env) {
 }
 
 // ---------------------------------------------------------------------------
+//  Wi-Fi benzeri cihaz eşleştirme
+//  Kart fabrika kimliğini (device_key + token) ve 8 haneli cihaz şifresini
+//  kendi üretir. Şifre LCD'de yazar; uygulama cihazı listede görür ve
+//  şifreyi girince cihaz hesaba bağlanır.
+// ---------------------------------------------------------------------------
+let devicePairColumnsReady = false;
+async function ensureDevicePairColumns(env) {
+    if (devicePairColumnsReady) return;
+    const alters = [
+        'ALTER TABLE devices ADD COLUMN pairing_password_hash TEXT',
+        'ALTER TABLE devices ADD COLUMN pair_attempts INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE devices ADD COLUMN pair_locked_until INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE devices ADD COLUMN model TEXT',
+    ];
+    for (const sql of alters) {
+        try { await env.DB.prepare(sql).run(); } catch (e) { /* kolon zaten var */ }
+    }
+    try {
+        await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_devices_unclaimed ON devices(user_id, last_seen_at)').run();
+    } catch (e) { /* yoksay */ }
+    devicePairColumnsReady = true;
+}
+
+// Şifre karşılaştırması büyük/küçük harf ve boşluk/tireden bağımsızdır.
+function normalizePairPassword(value) {
+    return String(value == null ? '' : value)
+        .toUpperCase()
+        .replace(/[\s\-_]/g, '');
+}
+
+// Kayıt: kartın fabrika kimliğini ve cihaz şifresini saklar.
+// Cihaz sahipsizse (user_id = 0) keşif listesinde görünür.
+async function registerDeviceRecord(env, body, request) {
+    await ensureDevicePairColumns(env);
+
+    const deviceKey = String(body.device_key || '').trim().slice(0, 64);
+    const token = String(body.token || request.headers.get('X-Device-Token') || '').trim();
+    const password = normalizePairPassword(body.pairing_password || body.password || '');
+    const model = String(body.model || '').trim().slice(0, 40) || null;
+    const requestedName = String(body.name || '').trim().slice(0, 60);
+
+    if (!deviceKey || deviceKey.length < 3) {
+        return { status: 400, body: { success: false, error: 'device_key gerekli.' } };
+    }
+    if (!token || token.length < 10) {
+        return { status: 400, body: { success: false, error: 'token gerekli.' } };
+    }
+    if (password.length < 6 || password.length > 32) {
+        return { status: 400, body: { success: false, error: 'Cihaz şifresi 6-32 karakter olmalı.' } };
+    }
+
+    const tokenHash = await sha256Hex(token);
+    const passHash = await sha256Hex(password);
+
+    let row = await env.DB.prepare('SELECT * FROM devices WHERE device_key = ?').bind(deviceKey).first();
+    if (row) {
+        const claimed = Number(row.user_id) > 0;
+        // Sahiplenilmiş cihazın tokenı değiştirilemez; sahipsiz cihaz kendi
+        // tokenını yenileyebilir (NVS sıfırlanması durumunda kurtarma).
+        if (claimed && row.token_hash && row.token_hash !== tokenHash) {
+            return { status: 401, body: { success: false, error: 'Cihaz tokenı eşleşmiyor.' } };
+        }
+
+        const updates = ['token_hash = ?', 'pairing_password_hash = ?', 'last_seen_at = datetime("now")'];
+        const binds = [tokenHash, passHash];
+        if (model) { updates.push('model = ?'); binds.push(model); }
+        if (!claimed && requestedName && (!row.name || row.name === 'FireEye Cihazı')) {
+            updates.push('name = ?');
+            binds.push(requestedName);
+        }
+        binds.push(row.id);
+        await env.DB.prepare('UPDATE devices SET ' + updates.join(', ') + ' WHERE id = ?').bind(...binds).run();
+
+        row = await env.DB.prepare('SELECT * FROM devices WHERE id = ?').bind(row.id).first();
+        return {
+            status: 200,
+            body: {
+                success: true,
+                claimed: Number(row.user_id) > 0,
+                name: row.name,
+                deviceKey: row.device_key,
+                serverTime: Date.now(),
+            },
+        };
+    }
+
+    const name = requestedName || 'FireEye Cihazı';
+    await env.DB.prepare(
+        'INSERT INTO devices (user_id, name, device_key, token_hash, pairing_password_hash, last_seen_at, is_active, model) ' +
+        'VALUES (0, ?, ?, ?, ?, datetime("now"), 1, ?)'
+    ).bind(name, deviceKey, tokenHash, passHash, model).run();
+
+    return {
+        status: 200,
+        body: { success: true, claimed: false, name, deviceKey, serverTime: Date.now() },
+    };
+}
+
+// Son 10 dakikada veri gönderen, henüz bir hesaba bağlı olmayan cihazlar.
+async function discoverUnclaimedDevices(env) {
+    await ensureDevicePairColumns(env);
+    const { results } = await env.DB.prepare(
+        "SELECT device_key, name, model, last_seen_at FROM devices " +
+        "WHERE user_id = 0 AND pairing_password_hash IS NOT NULL AND last_seen_at IS NOT NULL " +
+        "AND last_seen_at >= datetime('now', '-10 minutes') " +
+        "ORDER BY last_seen_at DESC LIMIT 20"
+    ).all();
+    return (results || []).map((row) => ({
+        deviceKey: row.device_key,
+        name: row.name || 'FireEye Cihazı',
+        model: row.model || 'FireEye',
+        lastSeenAt: row.last_seen_at,
+    }));
+}
+
+// Cihaz şifresini doğrulayıp cihazı kullanıcı hesabına bağlar.
+async function claimDeviceForUser(env, userId, deviceKey, password, name) {
+    await ensureDevicePairColumns(env);
+
+    const key = String(deviceKey || '').trim();
+    const pass = normalizePairPassword(password);
+    if (!key) return { status: 400, body: { success: false, message: 'Cihaz seçilmedi.' } };
+    if (pass.length < 6) return { status: 400, body: { success: false, message: 'Cihaz şifresi gerekli.' } };
+
+    const row = await env.DB.prepare('SELECT * FROM devices WHERE device_key = ?').bind(key).first();
+    if (!row) {
+        return { status: 404, body: { success: false, message: 'Cihaz bulunamadı. Kartın açık olduğundan emin ol.' } };
+    }
+    if (Number(row.user_id) > 0) {
+        return { status: 409, body: { success: false, message: 'Bu cihaz zaten bir hesaba bağlı.' } };
+    }
+    if (!row.pairing_password_hash) {
+        return { status: 400, body: { success: false, message: 'Bu cihazda şifre tanımlı değil. Kartı güncelle.' } };
+    }
+
+    const now = Date.now();
+    const lockedUntil = Number(row.pair_locked_until) || 0;
+    if (lockedUntil > now) {
+        const retryAfter = Math.ceil((lockedUntil - now) / 1000);
+        return {
+            status: 429,
+            body: {
+                success: false,
+                message: 'Çok fazla hatalı deneme. ' + retryAfter + ' saniye sonra tekrar dene.',
+                retryAfter,
+            },
+        };
+    }
+
+    const passHash = await sha256Hex(pass);
+    if (passHash !== row.pairing_password_hash) {
+        const attempts = (Number(row.pair_attempts) || 0) + 1;
+        if (attempts >= 5) {
+            await env.DB.prepare(
+                'UPDATE devices SET pair_attempts = 0, pair_locked_until = ? WHERE id = ?'
+            ).bind(now + 10 * 60 * 1000, row.id).run();
+            return { status: 401, body: { success: false, message: '5 hatalı deneme. 10 dakika sonra tekrar dene.' } };
+        }
+        await env.DB.prepare('UPDATE devices SET pair_attempts = ? WHERE id = ?').bind(attempts, row.id).run();
+        return {
+            status: 401,
+            body: {
+                success: false,
+                message: 'Cihaz şifresi hatalı. Kalan deneme: ' + (5 - attempts) + '.',
+                attemptsLeft: 5 - attempts,
+            },
+        };
+    }
+
+    const count = await env.DB.prepare('SELECT COUNT(*) AS c FROM devices WHERE user_id = ?').bind(userId).first();
+    if (count && Number(count.c) >= 10) {
+        return { status: 400, body: { success: false, message: 'Bir hesapta en fazla 10 cihaz olabilir.' } };
+    }
+
+    const newName = (name && String(name).trim().slice(0, 60)) || row.name || 'FireEye Cihazı';
+    await env.DB.prepare(
+        'UPDATE devices SET user_id = ?, name = ?, pair_attempts = 0, pair_locked_until = 0 WHERE id = ?'
+    ).bind(userId, newName, row.id).run();
+
+    const updated = await env.DB.prepare('SELECT * FROM devices WHERE id = ?').bind(row.id).first();
+    return { status: 200, body: { success: true, device: publicDevice(updated) } };
+}
+
+// ---------------------------------------------------------------------------
 //  Ortak geri sayım (sayaç) durumu
 //  Amaç: cihaz ekranı, telefon ve panel aynı mutlak bitiş zamanını saysın.
 // ---------------------------------------------------------------------------
@@ -2704,6 +2888,28 @@ export default {
                 }
             }
 
+            // --- /devices/discover --- (uygulama: son 10 dakikada çevrimiçi olan sahipsiz cihazlar)
+            if (url.pathname === '/devices/discover' && request.method === 'GET') {
+                const session = await getSessionUser(request, env);
+                if (!session || !session.uid) return json({ success: false, message: 'Oturum bulunamadı.' }, 401);
+                return json({ success: true, devices: await discoverUnclaimedDevices(env) });
+            }
+
+            // --- /devices/claim --- (cihaz şifresiyle sahiplenme; Wi-Fi şifresi gibi)
+            if (url.pathname === '/devices/claim' && request.method === 'POST') {
+                const session = await getSessionUser(request, env);
+                if (!session || !session.uid) return json({ success: false, message: 'Oturum bulunamadı.' }, 401);
+                const body = await request.json().catch(() => ({}));
+                const result = await claimDeviceForUser(
+                    env,
+                    session.uid,
+                    body.device_key || body.deviceKey,
+                    body.password,
+                    body.name
+                );
+                return json(result.body, result.status);
+            }
+
             // --- /devices/rotate-token --- (cihaz token'ını yeniler; yeni token bir kez gösterilir)
             if (url.pathname === '/devices/rotate-token' && request.method === 'POST') {
                 const session = await getSessionUser(request, env);
@@ -2800,6 +3006,13 @@ export default {
                 });
             }
 
+            // --- /device/register (POST) --- (kart fabrika kimliğini + cihaz şifresini bildirir)
+            if (url.pathname === '/device/register' && request.method === 'POST') {
+                const body = await request.json().catch(() => ({}));
+                const result = await registerDeviceRecord(env, body, request);
+                return json(result.body, result.status);
+            }
+
             // --- /device/report (POST) --- (Deneyap Kart / ESP32 buraya periyodik veri gönderir)
             if (url.pathname === '/device/report' && request.method === 'POST') {
                 const body = await request.json().catch(() => ({}));
@@ -2832,7 +3045,12 @@ export default {
                     await env.DB.prepare('DELETE FROM device_reading_history WHERE created_at < datetime("now", "-25 hours")').run();
                 }
 
-                return json({ status: 'ok', serverTime: Date.now(), silenceUntil });
+                return json({
+                    status: 'ok',
+                    serverTime: Date.now(),
+                    silenceUntil,
+                    claimed: Number(device.user_id) > 0,
+                });
             }
 
             // --- /device/command (POST) --- (panel: komutu kuyruğa koyar, örn. "kapat")
@@ -2881,10 +3099,10 @@ export default {
                         env.DB.prepare('DELETE FROM device_commands WHERE device_key = ?').bind(deviceKey),
                         env.DB.prepare('UPDATE devices SET last_seen_at = datetime("now") WHERE device_key = ?').bind(deviceKey),
                     ]);
-                    return json({ command: row.command, silenceUntil, serverTime: Date.now() });
+                    return json({ command: row.command, silenceUntil, serverTime: Date.now(), claimed: Number(device.user_id) > 0 });
                 }
                 await env.DB.prepare('UPDATE devices SET last_seen_at = datetime("now") WHERE device_key = ?').bind(deviceKey).run();
-                return json({ command: null, silenceUntil, serverTime: Date.now() });
+                return json({ command: null, silenceUntil, serverTime: Date.now(), claimed: Number(device.user_id) > 0 });
             }
 
             // ========================================================================
