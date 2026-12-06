@@ -492,6 +492,15 @@ async function syncSilenceFromPayload(env, deviceKey, payload) {
     return getDeviceSilenceUntil(env, deviceKey);
 }
 
+// Cihazin son telemetrisi alarm/sayac durumunda mi?
+// "Alarmi Sustur" yalnizca alarm veya geri sayimdayken sunucu sayacini baslatir;
+// boylece normaldeyken bosuna sayac gosterilmez.
+async function deviceLooksAlarmed(env, deviceKey) {
+    const row = await env.DB.prepare('SELECT payload FROM device_readings WHERE device_key = ?').bind(deviceKey).first();
+    const durum = (payloadValue(row ? row.payload : '', 'DURUM') || '').toUpperCase();
+    return durum.indexOf('ALARM') >= 0 || durum === 'GERI_SAYIM' || durum.indexOf('BEKLEME') >= 0;
+}
+
 // Yeni cihaz + tek seferlik gösterilecek token üretir.
 // pairingCode verilirse aynı kodla daha önce eklenmiş cihaz varsa yenisini
 // oluşturmak yerine o cihazı günceller (mükerrer kayıt oluşmaz).
@@ -3074,8 +3083,14 @@ export default {
                 // zamana gore sayar. Boylece telefon/panel/ekran senkron kalir.
                 let silenceUntil = 0;
                 if (command === 'kapat' || command === 'alarm_kapat') {
-                    silenceUntil = Date.now() + 50000;
-                    await setDeviceSilenceUntil(env, deviceKey, silenceUntil);
+                    const seen = sqliteTimeMs(device.last_seen_at);
+                    const online = seen > 0 && (Date.now() - seen) < 20000;
+                    if (online && (await deviceLooksAlarmed(env, deviceKey))) {
+                        silenceUntil = Date.now() + 50000;
+                        await setDeviceSilenceUntil(env, deviceKey, silenceUntil);
+                    } else {
+                        silenceUntil = await getDeviceSilenceUntil(env, deviceKey);
+                    }
                 } else {
                     silenceUntil = await getDeviceSilenceUntil(env, deviceKey);
                 }

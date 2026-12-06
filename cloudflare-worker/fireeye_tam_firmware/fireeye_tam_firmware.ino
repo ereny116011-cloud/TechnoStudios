@@ -843,7 +843,12 @@ void triggerAlarm() {
 }
 
 void silenceAlarm(const char* source) {
-  if (currentState != STATE_ALARM) return;
+  // ALARM: alarmi sustur, sayaci baslat.
+  // GERI_SAYIM: panelden tekrar basildiysa sayaci sunucunun yeni bitis zamanina gore yenile.
+  // WAIT_CLEAR (gaz hala yuksek): alarm tekrar calmadan once sayaci yeniden baslat.
+  // Once yalnizca STATE_ALARM kabul ediliyordu; bu yuzden "Alarmi Sustur" bazi
+  // durumlarda sessizce yok sayiliyordu.
+  if (currentState != STATE_ALARM && currentState != STATE_COUNTDOWN && currentState != STATE_WAIT_CLEAR) return;
 
   // Mutlak bitis zamani (epoch ms) varsa onu kullan -> ekran + telefon + panel ayni ana sayar.
   unsigned long long untilMs = pendingSilenceUntilMs;

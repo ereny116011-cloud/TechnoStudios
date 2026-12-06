@@ -3148,6 +3148,18 @@
         const deviceLive = { sicaklik: null, nem: null, gaz: null, esik: null, durum: null, isiniyor: null };
         let deviceOnlineFlag = false;
 
+        // Tahliye sayaci: cihazin kendi sayaci degil, sunucunun mutlak bitis zamani.
+        // Boylece LCD + telefon + panel ayni ana gore sayar.
+        let serverSilenceUntil = 0;
+        let serverClockOffsetMs = 0;
+
+        function countdownRemainingSeconds() {
+            if (!serverSilenceUntil) return 0;
+            const nowServer = Date.now() + serverClockOffsetMs;
+            const sec = Math.ceil((serverSilenceUntil - nowServer) / 1000);
+            return sec > 0 ? sec : 0;
+        }
+
         function updateSensorUI(parsed, opts) {
             const st = document.getElementById('sensorStats');
             const wrap = document.getElementById('chartWrap');
@@ -3158,6 +3170,7 @@
             if (parsed.esik != null && isFinite(parseInt(parsed.esik, 10))) deviceLive.esik = parseInt(parsed.esik, 10);
             if (parsed.durum) deviceLive.durum = parsed.durum;
             if (parsed.isiniyor != null) deviceLive.isiniyor = !!parsed.isiniyor;
+            if (parsed.durum && /^\s*NORMAL/i.test(parsed.durum)) serverSilenceUntil = 0;
 
             const sic = deviceLive.sicaklik;
             const nem = deviceLive.nem;
@@ -3186,7 +3199,12 @@
                     if (muteBtn) muteBtn.style.display = 'none';
                     alarmToastShown = false;
                 } else {
-                const durumText = (deviceLive.durum || '—') + (deviceLive.isiniyor ? ' • ' + feText('warmingUp') : '');
+                // Sunucu sayaci bittiyse artik gosterme.
+                if (countdownRemainingSeconds() <= 0 && serverSilenceUntil) serverSilenceUntil = 0;
+                const remain = countdownRemainingSeconds();
+                const durumText = (deviceLive.durum || '—') +
+                    (deviceLive.isiniyor ? ' • ' + feText('warmingUp') : '') +
+                    (remain > 0 ? ' • ' + remain + ' sn' : '');
                 const alarm = (deviceLive.durum || '').toUpperCase().indexOf('ALARM') >= 0;
                 dEl.textContent = durumText;
                 dEl.style.color = alarm ? 'var(--danger)' : 'var(--text-primary)';
@@ -3214,6 +3232,7 @@
         let currentDevice = null;
         let devicePollTimer = null;
         let deviceListTimer = null;
+        let countdownTimer = null;
         let lastLiveSig = '';
         let alarmToastShown = false;
 
@@ -3329,6 +3348,20 @@
         function stopDeviceReading() {
             if (devicePollTimer) { clearInterval(devicePollTimer); devicePollTimer = null; }
             if (deviceDataInterval) { clearInterval(deviceDataInterval); deviceDataInterval = null; }
+            if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+            serverSilenceUntil = 0;
+            serverClockOffsetMs = 0;
+        }
+
+        // Sayaci saniyede bir tazele (sunucunun mutlak bitis zamanina gore).
+        function tickCountdownText() {
+            if (!deviceOnlineFlag || !serverSilenceUntil) return;
+            const remain = countdownRemainingSeconds();
+            if (remain <= 0) { serverSilenceUntil = 0; return; }
+            const dEl = document.getElementById('statDurum');
+            if (!dEl) return;
+            const base = (deviceLive.durum || '—') + (deviceLive.isiniyor ? ' • ' + feText('warmingUp') : '');
+            dEl.textContent = base + ' • ' + remain + ' sn';
         }
 
         function resetLiveData() {
@@ -3451,6 +3484,12 @@
                     showToast(data.error || feText('commandFailed'), 'err');
                     return false;
                 }
+                if (data && typeof data.serverTime === 'number' && data.serverTime > 0) {
+                    serverClockOffsetMs = data.serverTime - Date.now();
+                }
+                if (data && typeof data.silenceUntil === 'number') {
+                    serverSilenceUntil = data.silenceUntil || 0;
+                }
                 appendDeviceLog('APP|' + cmd);
                 return true;
             } catch (e) {
@@ -3485,6 +3524,7 @@
 
                 if (res.status === 404) {
                     deviceOnlineFlag = false;
+                    serverSilenceUntil = 0;
                     setDeviceStatus('waitingData');
                     return;
                 }
@@ -3493,6 +3533,12 @@
                     setDeviceStatus('deviceError');
                     return;
                 }
+
+                // Sunucunun mutlak bitis zamani + saat farki: panel/telefon/LCD senkron.
+                if (typeof data.serverTime === 'number' && data.serverTime > 0) {
+                    serverClockOffsetMs = data.serverTime - Date.now();
+                }
+                serverSilenceUntil = Number(data.silenceUntil) || 0;
 
                 deviceOnlineFlag = !!data.online;
                 const parsed = parseVeriPayload(data.payload);
@@ -3578,6 +3624,7 @@
             pollDeviceLatest();
             loadDeviceHistory();
             devicePollTimer = setInterval(pollDeviceLatest, 3000);
+            countdownTimer = setInterval(tickCountdownText, 1000);
         }
 
         async function resendVerification() {
