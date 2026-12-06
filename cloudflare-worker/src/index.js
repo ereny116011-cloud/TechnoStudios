@@ -484,8 +484,17 @@ async function syncSilenceFromPayload(env, deviceKey, payload) {
         return until;
     }
 
-    // DURUM=NORMAL / ALARM -> sayaç bitti
-    if (durum === 'NORMAL' || durum === 'ALARM') {
+    // DURUM=NORMAL -> sayaç bitti
+    if (durum === 'NORMAL') {
+        await clearDeviceSilenceUntil(env, deviceKey);
+        return 0;
+    }
+
+    // DURUM=ALARM: kart komutu henüz almamis olabilir. Susturma penceresi
+    // (silenceUntil) hâlâ gelecekteyse sayaci silme; yoksa temizle.
+    if (durum === 'ALARM') {
+        const existing = await getDeviceSilenceUntil(env, deviceKey);
+        if (existing > Date.now()) return existing;
         await clearDeviceSilenceUntil(env, deviceKey);
         return 0;
     }
