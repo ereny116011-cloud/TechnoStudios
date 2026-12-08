@@ -1281,7 +1281,7 @@
         }
 
         /* --- Tam ekran giriş / kayıt ekranı: solda form, sağda dalgalı animasyon --- */
-        #accountModal { padding: 0; overflow: hidden; align-items: stretch; justify-content: stretch; }
+        #accountModal { padding: 0; overflow: hidden; overscroll-behavior: contain; background: var(--bg); align-items: stretch; justify-content: stretch; }
         #accountModal .auth-shell {
             position: relative;
             width: 100%;
@@ -1305,6 +1305,7 @@
             flex-direction: column;
             padding: clamp(28px, 5vw, 76px);
             overflow-y: auto;
+            overscroll-behavior: contain;
             background: var(--bg);
         }
         /* Görünür paneli dikeyde ortalar; içerik uzunsa otomatik olarak yukarıdan kaydırılır. */
@@ -1400,8 +1401,10 @@
         /* Giriş ekranı açıkken yüzen AI balonunu ve panelini gizle. */
         body.account-open .ai-fab,
         body.account-open .ai-panel { display: none !important; }
-        /* Tam ekran giriş ekranı açıkken arka planın kaymasını engelle. */
-        body.account-open { overflow: hidden; }
+        /* Tam ekran giriş ekranı açıkken sayfa kaymasın.
+           Kaydırma öğesi <html> olduğu için kilidi oraya da uygula. */
+        html.account-open,
+        html.account-open body { overflow: hidden; overscroll-behavior: none; }
 
         .form-control {
             background: rgba(255, 255, 255, 0.03);
@@ -2653,6 +2656,7 @@
             if (forgotForm) forgotForm.style.display = forgotView ? 'flex' : 'none';
 
             modal.classList.add('active');
+            document.documentElement.classList.add('account-open');
             document.body.classList.add('account-open');
             if (window.__authWaves) window.__authWaves.start();
 
@@ -2667,6 +2671,7 @@
         function closeAccountModal() {
             const modal = document.getElementById('accountModal');
             if (modal) modal.classList.remove('active');
+            document.documentElement.classList.remove('account-open');
             document.body.classList.remove('account-open');
             if (window.__authWaves) window.__authWaves.stop();
         }
