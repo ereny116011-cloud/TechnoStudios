@@ -1334,15 +1334,31 @@
         .auth-visual-side {
             position: relative;
             overflow: hidden;
-            background: radial-gradient(120% 120% at 78% 18%, #3a0d1c 0%, #180812 46%, #0a050b 100%);
+            border-left: 1px solid rgba(255, 255, 255, 0.06);
+            background:
+                radial-gradient(120% 90% at 72% -10%, rgba(255, 138, 40, 0.20), transparent 60%),
+                radial-gradient(90% 90% at 18% 108%, rgba(255, 44, 72, 0.16), transparent 66%),
+                #0b0507;
             isolation: isolate;
         }
+        /* Işık perdesi: düşük çözünürlüklü tampon, bulanıklaştırılarak büyütülür. */
         .auth-waves {
             position: absolute;
-            inset: 0;
-            width: 100%;
-            height: 100%;
+            inset: -8%;
+            width: 116%;
+            height: 116%;
             display: block;
+            filter: blur(26px) saturate(1.25);
+            -webkit-filter: blur(26px) saturate(1.25);
+        }
+        /* Alt köşedeki marka okunabilir kalsın diye kenar vinyeti. */
+        .auth-visual-side::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            z-index: 2;
+            pointer-events: none;
+            background: radial-gradient(120% 100% at 50% 46%, transparent 44%, rgba(0, 0, 0, 0.58) 100%);
         }
         .auth-visual-brand {
             position: absolute;
@@ -1384,6 +1400,8 @@
         /* Giriş ekranı açıkken yüzen AI balonunu ve panelini gizle. */
         body.account-open .ai-fab,
         body.account-open .ai-panel { display: none !important; }
+        /* Tam ekran giriş ekranı açıkken arka planın kaymasını engelle. */
+        body.account-open { overflow: hidden; }
 
         .form-control {
             background: rgba(255, 255, 255, 0.03);
@@ -2657,83 +2675,148 @@
             if (event.target.id === 'accountModal') closeAccountModal();
         }
 
-        // --- Giriş ekranı: sağ taraftaki dalgalı animasyon (canvas) ---
+        // Tam ekran giriş ekranı açıkken Esc ile kapat.
+        document.addEventListener('keydown', function (event) {
+            if (event.key !== 'Escape') return;
+            const modal = document.getElementById('accountModal');
+            if (modal && modal.classList.contains('active')) closeAccountModal();
+        });
+
+        // --- Giriş ekranı: sağ taraftaki ışık perdesi (canvas) ---
+        // Turbolu giriş ekranındaki efektin ateş paletli (kırmızı-turuncu-sarı) hali:
+        // üç gauss şeridi yavaşça salınır, 200x120 tampona çizilip bulanıklaştırılarak büyütülür.
         (function initAuthWaves() {
             const canvas = document.getElementById('authWaves');
             if (!canvas || !canvas.getContext) return;
-            const ctx = canvas.getContext('2d');
+            const ctx = canvas.getContext('2d', { alpha: true });
             if (!ctx) return;
+
+            const BUF_W = 200;
+            const BUF_H = 120;
+            const buf = document.createElement('canvas');
+            buf.width = BUF_W;
+            buf.height = BUF_H;
+            const bctx = buf.getContext('2d');
+            const img = bctx.createImageData(BUF_W, BUF_H);
+            const data = img.data;
+
+            // Ateş paleti: koyu kırmızı -> turuncu -> sarı.
+            const DUSUK = [108, 18, 14];
+            const ORTA = [255, 84, 36];
+            const YUKSEK = [255, 203, 76];
+
             const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-            let w = 0, h = 0, dpr = 1, raf = 0, t = 0, running = false;
+            let raf = 0, running = false, zaman = 0, sonCizim = 0;
 
-            function resize() {
+            function boyutla() {
+                const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
                 const r = canvas.getBoundingClientRect();
-                w = Math.max(1, r.width);
-                h = Math.max(1, r.height);
-                dpr = Math.min(window.devicePixelRatio || 1, 2);
-                canvas.width = Math.round(w * dpr);
-                canvas.height = Math.round(h * dpr);
-                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                if (r.width < 2 || r.height < 2) return false;
+                const g = Math.max(1, Math.round(r.width * dpr));
+                const y = Math.max(1, Math.round(r.height * dpr));
+                if (canvas.width !== g || canvas.height !== y) {
+                    canvas.width = g;
+                    canvas.height = y;
+                }
+                return true;
             }
 
-            // Bir dalga katmanını çizer: iki sinüsün toplamı ile akışkan bir eğri.
-            function layer(yBase, amp, len, phase, speed) {
-                ctx.beginPath();
-                ctx.moveTo(0, h);
-                for (let x = 0; x <= w; x += 6) {
-                    const y = yBase
-                        + Math.sin((x / len) + phase + t * speed) * amp
-                        + Math.sin((x / (len * 0.45)) - phase * 1.7 + t * speed * 1.6) * amp * 0.35;
-                    ctx.lineTo(x, y);
+            function kareCiz() {
+                if (!boyutla()) return;
+                const t = zaman;
+
+                for (let y = 0; y < BUF_H; y++) {
+                    const ny = y / (BUF_H - 1);
+
+                    // Perde merkezleri yavaşça salınır.
+                    const c1 = 0.50 + 0.26 * Math.sin(ny * 3.1 + t * 0.23) + 0.10 * Math.sin(ny * 7.3 - t * 0.41);
+                    const c2 = 0.72 + 0.20 * Math.sin(ny * 2.4 - t * 0.19 + 1.7) + 0.07 * Math.sin(ny * 9.1 + t * 0.53);
+                    const c3 = 0.30 + 0.18 * Math.sin(ny * 3.7 + t * 0.17 + 3.4);
+
+                    const dikey = 0.30 + 0.70 * Math.pow(1 - ny, 1.15);
+                    const titresim = 0.88 + 0.12 * Math.sin(ny * 34 + t * 2.1);
+
+                    for (let x = 0; x < BUF_W; x++) {
+                        const nx = x / (BUF_W - 1);
+
+                        const d1 = (nx - c1) / 0.115;
+                        const d2 = (nx - c2) / 0.09;
+                        const d3 = (nx - c3) / 0.13;
+
+                        let v = Math.exp(-d1 * d1) * 0.95 +
+                                Math.exp(-d2 * d2) * 0.62 +
+                                Math.exp(-d3 * d3) * 0.42;
+
+                        v *= dikey * titresim * (0.94 + 0.06 * Math.sin(nx * 22 - t * 1.6));
+
+                        // Merkezde yumuşak sıcak parlama.
+                        const mx = nx - 0.58;
+                        const my = ny - 0.30;
+                        v += 0.42 * Math.exp(-(mx * mx * 7 + my * my * 5));
+
+                        // Kenarlara doğru karartma.
+                        const ex = nx - 0.5;
+                        const ey = ny - 0.5;
+                        v *= Math.max(0, 1 - 0.6 * (ex * ex + ey * ey) * 1.9);
+                        if (v > 1) v = 1;
+
+                        const a = Math.pow(v, 0.8);
+                        const k = Math.min(1, v * 1.26);
+
+                        let r, g, b;
+                        if (k < 0.62) {
+                            const m1 = k / 0.62;
+                            r = DUSUK[0] + (ORTA[0] - DUSUK[0]) * m1;
+                            g = DUSUK[1] + (ORTA[1] - DUSUK[1]) * m1;
+                            b = DUSUK[2] + (ORTA[2] - DUSUK[2]) * m1;
+                        } else {
+                            const m2 = (k - 0.62) / 0.38;
+                            r = ORTA[0] + (YUKSEK[0] - ORTA[0]) * m2;
+                            g = ORTA[1] + (YUKSEK[1] - ORTA[1]) * m2;
+                            b = ORTA[2] + (YUKSEK[2] - ORTA[2]) * m2;
+                        }
+
+                        const i = (y * BUF_W + x) * 4;
+                        data[i] = r;
+                        data[i + 1] = g;
+                        data[i + 2] = b;
+                        data[i + 3] = Math.round(a * 226);
+                    }
                 }
-                ctx.lineTo(w, h);
-                ctx.closePath();
+
+                bctx.putImageData(img, 0, 0);
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(buf, 0, 0, canvas.width, canvas.height);
             }
 
-            function frame() {
-                if (reduce) t = 0; else t += 0.012;
-                ctx.clearRect(0, 0, w, h);
-                const bg = ctx.createLinearGradient(0, 0, w, h);
-                bg.addColorStop(0, '#160812');
-                bg.addColorStop(0.55, '#1d0a15');
-                bg.addColorStop(1, '#0a050b');
-                ctx.fillStyle = bg;
-                ctx.fillRect(0, 0, w, h);
-                const glow = ctx.createRadialGradient(w * 0.78, h * 0.2, 0, w * 0.78, h * 0.2, Math.max(w, h) * 0.7);
-                glow.addColorStop(0, 'rgba(255, 75, 43, 0.32)');
-                glow.addColorStop(0.4, 'rgba(255, 65, 108, 0.12)');
-                glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-                ctx.fillStyle = glow;
-                ctx.fillRect(0, 0, w, h);
-                const bands = [
-                    { y: h * 0.66, amp: h * 0.05, len: w * 0.30, ph: 0.0, sp: 0.9, c: 'rgba(255, 75, 43, 0.16)' },
-                    { y: h * 0.74, amp: h * 0.07, len: w * 0.24, ph: 1.6, sp: 1.15, c: 'rgba(255, 65, 108, 0.16)' },
-                    { y: h * 0.82, amp: h * 0.06, len: w * 0.36, ph: 3.1, sp: 0.8, c: 'rgba(249, 212, 35, 0.10)' },
-                    { y: h * 0.90, amp: h * 0.05, len: w * 0.20, ph: 4.4, sp: 1.35, c: 'rgba(255, 120, 80, 0.18)' }
-                ];
-                for (let i = 0; i < bands.length; i++) {
-                    const L = bands[i];
-                    layer(L.y, L.amp, L.len, L.ph, L.sp);
-                    ctx.fillStyle = L.c;
-                    ctx.fill();
-                }
-                if (!reduce) raf = requestAnimationFrame(frame);
+            function dongu(simdi) {
+                raf = requestAnimationFrame(dongu);
+                if (simdi - sonCizim < 33) return;
+                sonCizim = simdi;
+                zaman = (simdi / 1000) % 400;
+                kareCiz();
             }
 
             window.__authWaves = {
                 start: function () {
                     if (running) return;
-                    resize();
                     running = true;
                     cancelAnimationFrame(raf);
-                    frame();
+                    if (reduce) {
+                        // Hareket azaltma tercihinde tek bir sabit kare çiz.
+                        zaman = 2.4;
+                        kareCiz();
+                        return;
+                    }
+                    raf = requestAnimationFrame(dongu);
                 },
                 stop: function () {
                     running = false;
                     cancelAnimationFrame(raf);
+                    raf = 0;
                 }
             };
-            window.addEventListener('resize', function () { if (running) resize(); });
+            window.addEventListener('resize', function () { if (running) kareCiz(); });
         })();
 
         let twoFaChallenge = null;
