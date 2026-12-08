@@ -27,8 +27,10 @@ npx wrangler d1 execute fireeye_db --remote --file=./schema.sql
 npx wrangler d1 execute fireeye_db --remote --file=./schema_v2.sql
 npx wrangler d1 execute fireeye_db --remote --file=./schema_v3.sql
 npx wrangler d1 execute fireeye_db --remote --file=./schema_v4.sql
+npx wrangler d1 execute fireeye_db --remote --file=./schema_v5.sql
 ```
 
+`schema_v5.sql`; `devices.pairing_code_hash` kolonunu ve indeksini ekler (LCD eşleştirme kodu).
 `schema_v4.sql`; `devices` (kullanıcı başına çoklu cihaz) ve `device_reading_history`
 (son 24 saat grafiği) tablolarını ekler, eski MQTT hesap/topic'lerini cihaz olarak taşır.
 
@@ -45,9 +47,10 @@ npx wrangler secret put WASMER_S3_SECRET_KEY
 npx wrangler secret put WASMER_S3_BUCKET     # volume adı (varsayılan: downloads)
 npx wrangler secret put WASMER_S3_REGION     # bölge (varsayılan: auto)
 # İsteğe bağlı:
-npx wrangler secret put RESEND_API_KEY
+npx wrangler secret put MAILEROO_API_KEY
 npx wrangler secret put GOOGLE_CLIENT_ID
 npx wrangler secret put MICROSOFT_CLIENT_ID
+npx wrangler secret put MICROSOFT_CLIENT_SECRET
 npx wrangler secret put GITHUB_CLIENT_ID
 npx wrangler secret put GITHUB_CLIENT_SECRET
 ```
@@ -82,7 +85,7 @@ Cihaz uçları:
 npx wrangler deploy
 ```
 
-Worker adresi: <https://fireeye-api.ereny116011.workers.dev>
+Worker adresi: <https://api.technoweb.win> (özel alan adı) — varsayılan <https://fireeye-api.ereny116011.workers.dev> da çalışır.
 
 ## 3. GitHub'a bağlama ve otomatik dağıtım
 

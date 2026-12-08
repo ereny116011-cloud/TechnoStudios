@@ -8,7 +8,7 @@
 ## ✅ Tamamlananlar
 
 - [x] **Worker birleştirme** — TechnoSupport uçları FireEye worker'ına taşındı
-- [x] **Resend → AgentMail geçişi** — `AGENTMAIL_API_KEY` + `AGENTMAIL_INBOX_ID` eklendi
+- [x] **Resend → Maileroo geçişi** — `MAILEROO_API_KEY` + `MAILEROO_FROM` eklendi
 - [x] **SESSION_SECRET** eklendi (giriş/kayıt/2FA için zorunlu)
 - [x] **KILO_API** eklendi (AI sohbet)
 - [x] **Ölü kod temizliği** — kazara oluşan kök `wrangler.jsonc` silindi (worker'ı static asset'e çeviriyordu)
@@ -24,7 +24,7 @@
 ## 🔴 YÜKSEK ÖNCELİK — OAuth girişlerini tamamla
 
 Bu iki **gizli değer** olmadan Microsoft ve GitHub ile giriş **çalışmaz**
-(önceki kurulumda Resend'den alınan anahtarlar `AGENTMAIL` geçişinde silindi).
+(önceki kurulumda Resend'den alınan anahtarlar `Maileroo` geçişinde silindi).
 
 ### [ ] 1. `MICROSOFT_CLIENT_SECRET`
 
@@ -42,6 +42,10 @@ npx wrangler secret put MICROSOFT_CLIENT_SECRET --name fireeye-api
 
 **Redirect URI kontrolü:** `https://support.technoweb.win/oauth/callback`
 **Web client ID:** `37f732b9-1256-41ac-ad50-d432674cf06d` (zaten worker'da)
+
+> Not: Web panelindeki MSAL popup akışı worker'a doğrudan `accessToken` gönderdiği için
+> bu secret olmadan da çalışır. Secret yalnızca authorization-code akışı (Android /
+> TechnoSupport / `POST /auth/microsoft` içinde `code` gönderimi) için gerekir.
 
 ---
 
@@ -124,8 +128,8 @@ npx wrangler secret put WASMER_S3_SECRET_KEY --name fireeye-api
 ### [ ] 7. 2FA e-posta teslimatı canlı doğrulaması
 
 Gerçek bir kullanıcıyla (`technostudios11@gmail.com`) giriş denemesi yapılıp
-2FA kodunun AgentMail üzerinden geldiği doğrulanmalı.
-> Not: AgentMail, bounce alan adresleri otomatik engelliyor. Test için **gerçek**
+2FA kodunun Maileroo üzerinden geldiği doğrulanmalı.
+> Not: Maileroo, bounce alan adresleri otomatik engelliyor. Test için **gerçek**
 > bir gelen kutusu kullanılmalı.
 
 ---

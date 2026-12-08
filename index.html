@@ -896,16 +896,16 @@
     <!-- Arka Plan İnteraktif Canvas -->
     <!-- Üst Araç Çubuğu -->
     <div class="enterprise-toolbar">
-        <select class="lang-select" onchange="changeLanguage(this.value)">
+        <select class="lang-select" aria-label="Dil / Language" onchange="changeLanguage(this.value)">
             <option value="tr">TR - Türkçe</option>
             <option value="en">EN - English</option>
             <option value="es">ES - Español</option>
         </select>
-        <a href="https://github.com/ereny116011-cloud/TechnoStudios" target="_blank" class="tool-btn">
+        <a href="https://github.com/ereny116011-cloud/TechnoStudios" target="_blank" rel="noopener" class="tool-btn">
             <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
             <span id="txt-source">GitHub</span>
         </a>
-        <button class="tool-btn icon-only" onclick="toggleThemeSystem()" aria-label="Tema Modu" title="Tema Modu">
+        <button class="tool-btn icon-only" id="theme-btn" onclick="toggleThemeSystem()" aria-label="Tema Modu" aria-pressed="false" title="Tema Modu">
             <svg id="icon-theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
             <svg id="icon-theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;display:none;"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
         </button>
@@ -932,7 +932,7 @@
 
         <!-- BÖLÜM 1: Projeler -->
         <div id="projects-pane" class="module-pane active">
-            <div class="enterprise-card" onclick="window.location.href='fireeye/'" style="cursor: pointer;">
+            <div class="enterprise-card" onclick="if(!event.target.closest('a')) window.location.href='fireeye/'" style="cursor: pointer;">
                 <div class="card-top-row">
                     <div class="product-identity">
                         <div class="product-icon-box">
@@ -1283,7 +1283,8 @@
             document.querySelectorAll('.btn-inspect').forEach(el => el.textContent = data.inspect);
 
             document.getElementById('modal-close-btn').textContent = data.close;
-            document.getElementById('ftr-text').textContent = data.ftrText;
+            document.getElementById('ftr-text').textContent =
+                String(data.ftrText).replace(/©\s*\d{4}/, '© ' + new Date().getFullYear());
             document.getElementById('ftr-src').textContent = data.ftrSrc;
             const ftrPrivacy = document.getElementById('ftr-privacy');
             const ftrTerms = document.getElementById('ftr-terms');
@@ -1297,17 +1298,19 @@
             if (modalTitle) modalTitle.textContent = data.modalTitleDefault;
             if (modalSubtext) modalSubtext.textContent = data.modalSubDefault;
             if (modalDesc) modalDesc.textContent = data.modalDescDefault;
+
+            // Yapay zeka paneli ayrı bir sözlük kullanır; dil değişince o da güncellenir.
+            if (typeof window.aiApplyLang === 'function') window.aiApplyLang();
         }
 
         // Açılışta kayıtlı dil tercihini uygula (varsayılan: TR)
         (function () {
             try {
                 const saved = localStorage.getItem('ts-lang');
-                if (saved && i18n[saved]) {
-                    const sel = document.querySelector('.lang-select');
-                    if (sel) sel.value = saved;
-                    changeLanguage(saved);
-                }
+                const lang = (saved && i18n[saved]) ? saved : 'tr';
+                const sel = document.querySelector('.lang-select');
+                if (sel) sel.value = lang;
+                changeLanguage(lang);
             } catch (e) { /* yok sayılsın */ }
         })();
 
@@ -1333,6 +1336,11 @@
             const sun = document.getElementById('icon-theme-sun');
             if (moon) moon.style.display = isLight ? 'none' : 'block';
             if (sun) sun.style.display = isLight ? 'block' : 'none';
+            const btn = document.getElementById('theme-btn');
+            if (btn) {
+                btn.setAttribute('aria-pressed', isLight ? 'true' : 'false');
+                btn.setAttribute('aria-label', isLight ? 'Koyu tema' : 'Açık tema');
+            }
         }
 
         // Açılışta kayıtlı tema tercihini uygula
@@ -1345,6 +1353,11 @@
                         const sun = document.getElementById('icon-theme-sun');
                         if (moon) moon.style.display = 'none';
                         if (sun) sun.style.display = 'block';
+                        const btn = document.getElementById('theme-btn');
+                        if (btn) {
+                            btn.setAttribute('aria-pressed', 'true');
+                            btn.setAttribute('aria-label', 'Koyu tema');
+                        }
                     });
                 }
             } catch (e) {}
@@ -1503,20 +1516,36 @@
     <script>
         (function () {
             const API = 'https://api.technoweb.win/ai/chat';
-            const EN = (function () { try { return localStorage.getItem('ts-lang') === 'en'; } catch (e) { return false; } })();
-            const T = EN ? {
-                title: 'Eren', sub: 'FireEye team assistant · phonk & Minecraft', ph: 'Say something to Eren...',
-                foot: 'Eren is an AI and can make mistakes. In an emergency, call your local emergency number.',
-                greet: 'Hey, I am Eren! I am the FireEye team assistant. I listen to phonk and build Minecraft projects. Ask me anything, or just chat.',
-                think: 'Eren is thinking', err: 'I cannot answer right now: I cannot reach the server. Check your connection; some networks (e.g. school/work Wi-Fi) may block the address. Try mobile data.',
-                s1: 'Eren, who are you?', s2: 'Favourite music genre?', s3: 'What Minecraft projects do you build?', s4: 'Who is on the team?'
-            } : {
-                title: 'Eren', sub: 'FireEye ekibinin asistanı · phonk & Minecraft', ph: 'Eren\'e bir şey yaz...',
-                foot: 'Eren yapay zekadır, hata yapabilir. Acil durumda 112\'yi arayın.',
-                greet: 'Selam, ben Eren! FireEye ekibinin asistanıyım. Phonk dinleyip Minecraft projeleri geliştiriyorum. Ne istersen sor, sohbet de olur.',
-                think: 'Eren düşünüyor', err: 'Şu an yanıt veremiyorum: sunucuya ulaşamıyorum. İnternet bağlantını kontrol et; bazı ağlar (ör. okul/iş Wi-Fi) bu adresi engelliyor olabilir. Mobil veriyle tekrar dene.',
-                s1: 'Eren, sen kimsin?', s2: 'En sevdiğin müzik türü?', s3: 'Minecraft projelerin neler?', s4: 'Takımda kimler var?'
+            const DICT = {
+                tr: {
+                    title: 'Eren', sub: 'FireEye ekibinin asistanı · phonk & Minecraft', ph: 'Eren\'e bir şey yaz...',
+                    foot: 'Eren yapay zekadır, hata yapabilir. Acil durumda 112\'yi arayın.',
+                    greet: 'Selam, ben Eren! FireEye ekibinin asistanıyım. Phonk dinleyip Minecraft projeleri geliştiriyorum. Ne istersen sor, sohbet de olur.',
+                    think: 'Eren düşünüyor', err: 'Şu an yanıt veremiyorum: sunucuya ulaşamıyorum. İnternet bağlantını kontrol et; bazı ağlar (ör. okul/iş Wi-Fi) bu adresi engelliyor olabilir. Mobil veriyle tekrar dene.',
+                    s1: 'Eren, sen kimsin?', s2: 'En sevdiğin müzik türü?', s3: 'Minecraft projelerin neler?', s4: 'Takımda kimler var?',
+                    send: 'Gönder'
+                },
+                en: {
+                    title: 'Eren', sub: 'FireEye team assistant · phonk & Minecraft', ph: 'Say something to Eren...',
+                    foot: 'Eren is an AI and can make mistakes. In an emergency, call your local emergency number.',
+                    greet: 'Hey, I am Eren! I am the FireEye team assistant. I listen to phonk and build Minecraft projects. Ask me anything, or just chat.',
+                    think: 'Eren is thinking', err: 'I cannot answer right now: I cannot reach the server. Check your connection; some networks (e.g. school/work Wi-Fi) may block the address. Try mobile data.',
+                    s1: 'Eren, who are you?', s2: 'Favourite music genre?', s3: 'What Minecraft projects do you build?', s4: 'Who is on the team?',
+                    send: 'Send'
+                },
+                es: {
+                    title: 'Eren', sub: 'Asistente del equipo FireEye · phonk y Minecraft', ph: 'Escríbele algo a Eren...',
+                    foot: 'Eren es una IA y puede equivocarse. En una emergencia, llama al número de emergencias.',
+                    greet: '¡Hola, soy Eren! Soy el asistente del equipo FireEye. Escucho phonk y creo proyectos de Minecraft. Pregúntame lo que quieras o simplemente charla.',
+                    think: 'Eren está pensando', err: 'No puedo responder ahora: no logro conectar con el servidor. Revisa tu conexión; algunas redes (por ejemplo, Wi-Fi de escuela u oficina) pueden bloquear la dirección. Prueba con datos móviles.',
+                    s1: 'Eren, ¿quién eres?', s2: '¿Tu género musical favorito?', s3: '¿Qué proyectos de Minecraft creas?', s4: '¿Quiénes forman el equipo?',
+                    send: 'Enviar'
+                }
             };
+            function currentLang() {
+                try { const saved = localStorage.getItem('ts-lang'); return DICT[saved] ? saved : 'tr'; } catch (e) { return 'tr'; }
+            }
+            function texts() { return DICT[currentLang()]; }
             let busy = false, greeted = false;
             const msgs = [];
             const $ = id => document.getElementById(id);
@@ -1533,12 +1562,13 @@
                 const box = $('aiMsgs'); if (!box) return;
                 box.innerHTML = '';
                 if (!greeted) return;
-                if (!msgs.length) { bubble('bot', T.greet); return; }
+                if (!msgs.length) { bubble('bot', texts().greet); return; }
                 msgs.forEach(m => bubble(m.role, m.content));
             }
             function chips() {
                 const box = $('aiSuggests'); if (!box) return;
                 box.innerHTML = '';
+                const T = texts();
                 [T.s1, T.s2, T.s3, T.s4].forEach(t => {
                     const b = document.createElement('button');
                     b.type = 'button'; b.textContent = t;
@@ -1568,12 +1598,12 @@
                 busy = true; $('aiSendBtn').disabled = true;
                 msgs.push({ role: 'user', content: text });
                 bubble('user', text);
-                const typing = bubble('typing', T.think);
+                const typing = bubble('typing', texts().think);
                 const started = Date.now();
                 try {
                     const res = await fetch(API, {
                         method: 'POST', headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ lang: EN ? 'en' : 'tr', messages: msgs.slice(-10) })
+                        body: JSON.stringify({ lang: currentLang() === 'tr' ? 'tr' : 'en', messages: msgs.slice(-10) })
                     });
                     const data = await res.json().catch(() => ({}));
                     if (!res.ok || !data.success) throw new Error('fail');
@@ -1585,17 +1615,23 @@
                     bubble('bot', reply);
                 } catch (e) {
                     if (typing) typing.remove();
-                    bubble('bot', T.err);
+                    bubble('bot', texts().err);
                 } finally {
                     busy = false; $('aiSendBtn').disabled = false;
                 }
             };
-            $('aiPanelTitle').textContent = T.title;
-            $('aiPanelSub').textContent = T.sub;
-            $('aiInput').placeholder = T.ph;
-            $('aiFoot').textContent = T.foot;
-            $('aiFab').setAttribute('aria-label', T.title);
-            chips();
+            window.aiApplyLang = function () {
+                const T = texts();
+                $('aiPanelTitle').textContent = T.title;
+                $('aiPanelSub').textContent = T.sub;
+                $('aiInput').placeholder = T.ph;
+                $('aiFoot').textContent = T.foot;
+                $('aiFab').setAttribute('aria-label', T.title);
+                $('aiSendBtn').setAttribute('aria-label', T.send);
+                chips();
+                if (greeted) render();
+            };
+            window.aiApplyLang();
         })();
     </script>
 </body>

@@ -1662,10 +1662,10 @@
             <div class="security-container">
                 <div class="security-info">
                     <span class="clean-badge" data-i18n="vtBadge">&#10003; VirusTotal: 0/67 Temiz Raporu</span>
-                    <a href="https://github.com/ereny116011-cloud/TechnoStudios/blob/main/testsonuc.png" target="_blank" class="vt-link" data-i18n="vtDetails">Detaylar &rarr;</a>
+                    <a href="https://www.virustotal.com/gui/file/ad5b335b0abf4dadfbb550485cfe8c0ad1f2b311a4216b1f74383ad1b8add33d" target="_blank" rel="noopener" class="vt-link" data-i18n="vtDetails">Detaylar &rarr;</a>
                 </div>
                 <div class="preview-img-wrap">
-                    <img src="https://raw.githubusercontent.com/ereny116011-cloud/TechnoStudios/main/testsonuc.png" alt="VirusTotal Raporu">
+                    <img src="testsonuc.png" alt="VirusTotal Raporu">
                 </div>
             </div>
         </div>
@@ -1948,7 +1948,7 @@
                         </form>
                         <div style="display: flex; justify-content: space-between; margin-top: 12px;">
                             <a href="#" onclick="toggleForgotPasswordBox(event)" class="account-link" data-i18n="forgotLink">Şifremi unuttum</a>
-                            <a href="#" onclick="openAccountModal('register')" class="account-link" data-i18n="noAccountLink">Hesabın yok mu? Kayıt ol</a>
+                            <a href="#" onclick="openAccountModal('register'); return false;" class="account-link" data-i18n="noAccountLink">Hesabın yok mu? Kayıt ol</a>
                         </div>
                         <form id="forgotPasswordForm" onsubmit="handleForgotPassword(event)" class="account-form" style="display: none;">
                             <div class="form-group">
@@ -1988,7 +1988,7 @@
                             <p id="registerMsg" style="font-size: 0.85rem; display: none;"></p>
                         </form>
                         <p style="text-align: center; margin: 12px 0 0;">
-                            <a href="#" onclick="openAccountModal('login')" class="account-link" data-i18n="haveAccountLink">Zaten hesabın var mı? Giriş yap</a>
+                            <a href="#" onclick="openAccountModal('login'); return false;" class="account-link" data-i18n="haveAccountLink">Zaten hesabın var mı? Giriş yap</a>
                         </p>
                     </div>
                 </div>
@@ -2191,10 +2191,13 @@
         }
 
         function showAuthError(msg) {
-            ['accountLoginError', 'registerMsg'].forEach(id => {
-                const el = document.getElementById(id);
-                if (el) { el.style.color = 'var(--danger)'; el.textContent = msg; el.style.display = 'block'; }
-            });
+            // Hata yalnızca o an görünen (giriş veya kayıt) formun altında gösterilir.
+            const loginForm = document.getElementById('loginForm');
+            const registerForm = document.getElementById('registerForm');
+            const registerVisible = registerForm && registerForm.style.display !== 'none' &&
+                (!loginForm || loginForm.style.display === 'none');
+            const el = document.getElementById(registerVisible ? 'registerMsg' : 'accountLoginError');
+            if (el) { el.style.color = 'var(--danger)'; el.textContent = msg; el.style.display = 'block'; }
         }
 
         function initMicrosoftSignIn(view) {
@@ -2304,6 +2307,25 @@
 
         // Yönetici modunda admin uçları, giriş ekranında girilen ADMIN_USER/ADMIN_PASS
         // bilgilerinden oluşturulan Basic başlığıyla çağrılır.
+        // btoa yalnızca Latin-1 kabul ettiği için kimlik bilgileri önce UTF-8'e çevrilir;
+        // Türkçe karakterli kullanıcı adı/şifre de sorunsuz çalışır.
+        function basicAuthHeader(user, pass) {
+            const text = String(user) + ':' + String(pass);
+            let bin = '';
+            try {
+                const bytes = new TextEncoder().encode(text);
+                for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+            } catch (e) {
+                // TextEncoder yoksa yalnızca Latin-1 aralığı gönderilebilir.
+                bin = text.replace(/[^\x00-\xFF]/g, '?');
+            }
+            try {
+                return 'Basic ' + btoa(bin);
+            } catch (e) {
+                return '';
+            }
+        }
+
         function getAdminAuthHeader() {
             const adminAuth = sessionStorage.getItem('fireeye_admin_auth');
             return adminAuth ? { 'Authorization': adminAuth } : {};
@@ -2312,7 +2334,8 @@
         async function loadReviews() {
             try {
                 const res = await fetch(WORKER_BASE + '/reviews');
-                comments = await res.json();
+                const data = await res.json();
+                comments = Array.isArray(data) ? data : [];
             } catch (err) {
                 comments = [];
             }
@@ -2322,7 +2345,8 @@
         async function loadChangelogs() {
             try {
                 const res = await fetch(WORKER_BASE + '/changelogs');
-                changelogs = await res.json();
+                const data = await res.json();
+                changelogs = Array.isArray(data) ? data : [];
             } catch (err) {
                 changelogs = [];
             }
@@ -2528,7 +2552,7 @@
             localStorage.setItem('fireeye_user', JSON.stringify({ token: data.token, user: data.user }));
 
             if (data.user && data.user.isAdmin) {
-                sessionStorage.setItem('fireeye_admin_auth', 'Basic ' + btoa(email + ':' + password));
+                sessionStorage.setItem('fireeye_admin_auth', basicAuthHeader(email, password));
                 enableAdminMode();
                 setHeaderAuthButtons(false);
                 activateTab('accounts');
@@ -2937,13 +2961,18 @@
                 return result;
             }
 
-            text.split(/[;,]/).map(s => s.trim()).forEach(part => {
-                if (part.startsWith('SICAKLIK:')) result.sicaklik = part.slice(9).replace(',', '.');
-                else if (part.startsWith('NEM:')) result.nem = part.slice(4).replace(',', '.');
-                else if (part.startsWith('GAZ:')) result.gaz = part.slice(4);
-                else if (part.startsWith('ESIK:')) result.esik = part.slice(5);
-                else if (part.startsWith('DURUM:')) result.durum = part.slice(6).split(':')[0];
-            });
+            // Eski biçim: "SICAKLIK:24,5,NEM:41,0,GAZ:312". Ondalık virgül korunur.
+            const legacyRe = /(SICAKLIK|NEM|GAZ|ESIK|DURUM)\s*:\s*([^,;]*?(?:,[0-9]+)?)(?=[,;]|$)/gi;
+            let lm;
+            while ((lm = legacyRe.exec(text)) !== null) {
+                const key = lm[1].toUpperCase();
+                const raw = lm[2].trim();
+                if (key === 'SICAKLIK') result.sicaklik = raw.replace(',', '.');
+                else if (key === 'NEM') result.nem = raw.replace(',', '.');
+                else if (key === 'GAZ') result.gaz = raw;
+                else if (key === 'ESIK') result.esik = raw;
+                else if (key === 'DURUM') result.durum = raw.split(':')[0];
+            }
 
             if (text === 'ALARM:GAZ') result.durum = 'ALARM';
             else if (text === 'ALARM_SUSTURULDU') result.durum = 'GERI_SAYIM';
@@ -3716,8 +3745,8 @@
                     </div>
                     <p class="comment-text">${escapeHtml(u.email)} · ${escapeHtml(Array.isArray(u.devices) && u.devices.length ? u.devices.map(d => d.name).join(', ') : feText('noDevice'))}</p>
                     <div class="user-card-actions">
-                        <button class="admin-delete-btn" style="background: var(--accent); border-color: var(--accent); color: #fff;" onclick="resetUserPassword(${u.id}, '${escapeHtml(u.email)}')">${feText('newPasswordBtn')}</button>
-                        <button class="admin-delete-btn" onclick="deleteUser(${u.id}, '${escapeHtml(u.email)}')">${feText('reviewDelete')}</button>
+                        <button class="admin-delete-btn" style="background: var(--accent); border-color: var(--accent); color: #fff;" onclick="resetUserPassword(${u.id}, this.dataset.email)" data-email="${escapeHtml(u.email)}">${feText('newPasswordBtn')}</button>
+                        <button class="admin-delete-btn" onclick="deleteUser(${u.id}, this.dataset.email)" data-email="${escapeHtml(u.email)}">${feText('reviewDelete')}</button>
                     </div>
                 `;
                 container.appendChild(card);
@@ -3933,7 +3962,7 @@
                     clearInterval(interval);
                     statusText.textContent = feText('downloadComplete');
                     playClickSound(800, 0.15, 'sine');
-                    window.location.href = '../fireeye.apk';
+                    window.location.href = WORKER_BASE + '/release/latest/download';
                     setTimeout(() => {
                         progressContainer.style.display = 'none';
                         feedbackArea.style.display = 'block';
@@ -4263,7 +4292,7 @@
         }
 
         function escapeHtml(str) {
-            return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
+            return String(str == null ? '' : str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
         }
 
         function renderScreenshots() {
@@ -4295,7 +4324,8 @@
         async function loadScreenshots() {
             try {
                 const res = await fetch(WORKER_BASE + '/screenshots');
-                screenshots = await res.json();
+                const data = await res.json();
+                screenshots = Array.isArray(data) ? data : [];
             } catch (err) {
                 screenshots = [];
             }
@@ -4779,7 +4809,9 @@
                 aiSug1: 'Eren, sen kimsin?',
                 aiSug2: 'En sevdiğin müzik türü?',
                 aiSug3: 'Minecraft projelerin neler?',
-                aiSug4: 'Takımda kimler var?'
+                aiSug4: 'Takımda kimler var?',
+                showPassword: 'Şifreyi göster',
+                hidePassword: 'Şifreyi gizle'
             },
             en: {
                 login: 'Sign In', register: 'Sign Up', logout: 'Sign Out', theme: 'Theme', lang: 'Language',
@@ -5100,7 +5132,9 @@
                 aiSug1: 'Eren, who are you?',
                 aiSug2: 'Favourite music genre?',
                 aiSug3: 'What Minecraft projects do you build?',
-                aiSug4: 'Who is on the team?'
+                aiSug4: 'Who is on the team?',
+                showPassword: 'Show password',
+                hidePassword: 'Hide password'
             }
         };
 
@@ -5229,6 +5263,7 @@
             if (typeof renderChangelogs === 'function') renderChangelogs();
             if (typeof updateVersionDisplay === 'function') updateVersionDisplay();
             if (typeof aiApplyLang === 'function') aiApplyLang();
+            document.querySelectorAll('.pw-toggle').forEach(btn => { if (typeof btn._sync === 'function') btn._sync(); });
         }
 
         function toggleFeLang() {
@@ -5269,14 +5304,16 @@
                 btn.type = 'button';
                 btn.className = 'pw-toggle';
                 btn.innerHTML = EYE;
-                btn.setAttribute('aria-label', 'Şifreyi göster');
-                btn.title = 'Şifreyi göster';
+                const pwLabel = (key, fallback) => (typeof feText === 'function' ? feText(key) : fallback);
+                btn.setAttribute('aria-label', pwLabel('showPassword', 'Şifreyi göster'));
+                btn.title = pwLabel('showPassword', 'Şifreyi göster');
 
                 const sync = () => {
                     const shown = input.type === 'text';
                     btn.innerHTML = shown ? EYE_OFF : EYE;
-                    btn.setAttribute('aria-label', shown ? 'Şifreyi gizle' : 'Şifreyi göster');
-                    btn.title = shown ? 'Şifreyi gizle' : 'Şifreyi göster';
+                    const label = shown ? pwLabel('hidePassword', 'Şifreyi gizle') : pwLabel('showPassword', 'Şifreyi göster');
+                    btn.setAttribute('aria-label', label);
+                    btn.title = label;
                 };
 
                 btn.addEventListener('mousedown', (e) => e.preventDefault());
@@ -5290,6 +5327,7 @@
 
                 wrap.appendChild(btn);
                 sync();
+                btn._sync = sync;
             }
 
             function scan(root) {

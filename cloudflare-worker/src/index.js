@@ -43,8 +43,19 @@ function isAdmin(request, env) {
     const header = request.headers.get('Authorization') || '';
     if (!header.startsWith('Basic ')) return false;
     let decoded = '';
-    try { decoded = atob(header.slice(6)); } catch (e) { return false; }
+    let bin = '';
+    try { bin = atob(header.slice(6)); } catch (e) { return false; }
+    try {
+        // Tarayıcı UTF-8 baytları gönderir (basicAuthHeader); eski istemciler
+        // Latin-1 gönderebilir. UTF-8 çözülemezse ham baytlara düşülür.
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch (e) {
+        decoded = bin;
+    }
     const sep = decoded.indexOf(':');
+    if (sep < 0) return false;
     const user = decoded.slice(0, sep);
     const pass = decoded.slice(sep + 1);
     const expectedUser = env.ADMIN_USER || 'TechnoStudios11';
@@ -160,13 +171,20 @@ function parseTelemetry(payload) {
         return out;
     }
 
-    text.split(/[;,]/).map((s) => s.trim()).forEach((part) => {
-        if (part.startsWith('SICAKLIK:')) out.sicaklik = Number(part.slice(9).replace(',', '.'));
-        else if (part.startsWith('NEM:')) out.nem = Number(part.slice(4).replace(',', '.'));
-        else if (part.startsWith('GAZ:')) out.gaz = parseInt(part.slice(4), 10);
-        else if (part.startsWith('ESIK:')) out.esik = parseInt(part.slice(5), 10);
-        else if (part.startsWith('DURUM:')) out.durum = part.slice(6).split(':')[0].toUpperCase();
-    });
+    // Eski biçim: "SICAKLIK:24,5,NEM:41,0,GAZ:312". Ondalık virgül korunur; basit
+    // split(',') değeri ikiye böldüğü için anahtar/değer çiftleri regex ile çıkarılır.
+    const legacyRe = /(SICAKLIK|NEM|GAZ|ESIK|DURUM)\s*:\s*([^,;]*?(?:,[0-9]+)?)(?=[,;]|$)/gi;
+    let lm;
+    while ((lm = legacyRe.exec(text)) !== null) {
+        const key = lm[1].toUpperCase();
+        const raw = lm[2].trim();
+        const val = raw.replace(',', '.');
+        if (key === 'SICAKLIK' && isFinite(Number(val))) out.sicaklik = Number(val);
+        else if (key === 'NEM' && isFinite(Number(val))) out.nem = Number(val);
+        else if (key === 'GAZ' && isFinite(parseInt(val, 10))) out.gaz = parseInt(val, 10);
+        else if (key === 'ESIK' && isFinite(parseInt(val, 10))) out.esik = parseInt(val, 10);
+        else if (key === 'DURUM') out.durum = raw.split(':')[0].toUpperCase();
+    }
 
     if (text === 'ALARM:GAZ') out.durum = 'ALARM';
     else if (text === 'ALARM_SUSTURULDU') out.durum = 'GERI_SAYIM';
@@ -658,12 +676,11 @@ async function sendEmail(env, to, subject, html, text) {
                 ...(text ? { plain: text } : {}),
             }),
         });
-        const bodyText = await res.text().catch(() => '');
         if (!res.ok) {
-            console.error('Maileroo e-posta hatası:', res.status, bodyText);
+            // Hata gövdesi alıcı adresini içerebildiği için loglanmaz.
+            console.error('Maileroo e-posta hatası:', res.status);
             return false;
         }
-        console.log('Maileroo kabul etti, cevap:', res.status, bodyText);
         return true;
     } catch (e) {
         console.error('Maileroo e-posta istek hatası:', e && e.message);
@@ -2335,36 +2352,44 @@ export default {
                 });
             }
 
-            // --- /auth/microsoft --- (Microsoft ile giriş; authorization code ile token exchange, Graph ile kullanıcı bilgisi) ---
+            // --- /auth/microsoft --- (Microsoft ile giriş; authorization code veya MSAL accessToken) ---
             if (url.pathname === '/auth/microsoft' && request.method === 'POST') {
                 if (!env.SESSION_SECRET) return json({ success: false, message: 'Sunucu yapılandırma hatası.' }, 500);
-                if (!env.MICROSOFT_CLIENT_ID || !env.MICROSOFT_CLIENT_SECRET) {
+                // MICROSOFT_CLIENT_ID her iki akış için de gerekir; client secret yalnızca
+                // authorization code akışında (server-side token exchange) zorunludur.
+                if (!env.MICROSOFT_CLIENT_ID) {
                     return json({ success: false, message: 'Microsoft girişi sunucuda yapılandırılmadı.' }, 500);
                 }
 
                 const body = await request.json().catch(() => ({}));
                 const code = body.code || '';
-                if (!code) return json({ success: false, message: 'Microsoft kimlik kodu eksik.' }, 400);
+                // MSAL (tarayıcı) popup akışı doğrudan accessToken gönderir; authorization code
+                // akışı ise code gönderir. İki yol da desteklenir.
+                let msToken = String(body.accessToken || '').trim();
 
-                // Authorization code'ı access token'a çevir
-                const redirectUri = 'https://support.technoweb.win/oauth/callback?provider=microsoft';
-                let msToken = '';
-                try {
-                    const tr = await fetch('https://login.microsoftonline.com/common/oauth2/v2.0/token', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                        body: new URLSearchParams({
-                            client_id: env.MICROSOFT_CLIENT_ID,
-                            client_secret: env.MICROSOFT_CLIENT_SECRET,
-                            code,
-                            redirect_uri: redirectUri,
-                            grant_type: 'authorization_code'
-                        })
-                    });
-                    const td = await tr.json();
-                    msToken = td.access_token || '';
-                } catch (e) { msToken = ''; }
-                if (!msToken) return json({ success: false, message: 'Microsoft token alınamadı.' }, 401);
+                if (!msToken && code) {
+                    if (!env.MICROSOFT_CLIENT_SECRET) {
+                        return json({ success: false, message: 'Microsoft girişi sunucuda yapılandırılmadı.' }, 500);
+                    }
+                    // Authorization code'ı access token'a çevir
+                    const redirectUri = 'https://support.technoweb.win/oauth/callback?provider=microsoft';
+                    try {
+                        const tr = await fetch('https://login.microsoftonline.com/common/oauth2/v2.0/token', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                            body: new URLSearchParams({
+                                client_id: env.MICROSOFT_CLIENT_ID,
+                                client_secret: env.MICROSOFT_CLIENT_SECRET,
+                                code,
+                                redirect_uri: redirectUri,
+                                grant_type: 'authorization_code'
+                            })
+                        });
+                        const td = await tr.json();
+                        msToken = td.access_token || '';
+                    } catch (e) { msToken = ''; }
+                }
+                if (!msToken) return json({ success: false, message: 'Microsoft kimlik doğrulaması eksik.' }, 400);
 
                 // Kullanıcı bilgilerini al
                 let me;
@@ -2623,7 +2648,6 @@ export default {
                 // Hesap var mı yok mu bilgisini sızdırmamak için her durumda aynı mesajı dönüyoruz;
                 // e-postayı sadece hesap gerçekten varsa gönderiyoruz.
                 const user = await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first();
-                console.log('[forgot-password] email:', email, '| user bulundu mu:', !!user);
                 if (user) {
                     const tokenBytes = crypto.getRandomValues(new Uint8Array(32));
                     const token = base64UrlEncode(tokenBytes);
@@ -2636,7 +2660,7 @@ export default {
                     const sep = resetBaseUrl.includes('?') ? '&' : '?';
                     const resetLink = `${resetBaseUrl}${sep}reset_token=${encodeURIComponent(token)}`;
 
-                    const emailSent = await sendEmail(env, email, 'FireEye — Şifre Sıfırlama',
+                    await sendEmail(env, email, 'FireEye — Şifre Sıfırlama',
                         emailLayout({
                             preheader: 'Şifreni sıfırlamak için bağlantın hazır — 30 dakika geçerli.',
                             icon: '&#128273;',
@@ -2650,7 +2674,6 @@ export default {
                             note: 'Bu talebi sen yapmadıysan bu e-postayı güvenle yok sayabilirsin; şifren değişmeyecek.',
                         }),
                         `Merhaba,\n\nFireEye şifre sıfırlama bağlantın (30 dakika geçerli):\n${resetLink}\n\nBu talebi sen yapmadıysan bu e-postayı yok sayabilirsin.`);
-                    console.log('[forgot-password] sendEmail sonucu:', emailSent, '| MAILEROO_API_KEY var mı:', !!env.MAILEROO_API_KEY, '| inbox:', null);
                 }
 
                 return json({ success: true, message: 'Eğer bu e-posta ile bir hesap varsa, sıfırlama bağlantısı gönderildi.' });
@@ -3006,7 +3029,7 @@ export default {
                     'AVG(sicaklik) AS sicaklik, AVG(nem) AS nem, MAX(gaz) AS gaz, MAX(esik) AS esik, ' +
                     "SUM(CASE WHEN durum LIKE '%ALARM%' THEN 1 ELSE 0 END) AS alarms " +
                     'FROM device_reading_history WHERE device_key = ? AND created_at >= datetime("now", ?) ' +
-                    'GROUP BY bucket ORDER BY bucket ASC LIMIT 500'
+                    'GROUP BY bucket ORDER BY bucket ASC LIMIT 1500'
                 ).bind(deviceKey, '-' + hours + ' hours').all();
 
                 return json({
