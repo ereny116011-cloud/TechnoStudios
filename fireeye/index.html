@@ -1280,6 +1280,111 @@
             box-shadow: 0 50px 100px -45px rgba(20, 18, 12, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.9);
         }
 
+        /* --- Tam ekran giriş / kayıt ekranı: solda form, sağda dalgalı animasyon --- */
+        #accountModal { padding: 0; overflow: hidden; align-items: stretch; justify-content: stretch; }
+        #accountModal .auth-shell {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            max-width: none;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            border-radius: 0;
+            background: var(--bg);
+            box-shadow: none;
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+            overflow: hidden;
+        }
+        .auth-form-side {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            padding: clamp(28px, 5vw, 76px);
+            overflow-y: auto;
+            background: var(--bg);
+        }
+        /* Görünür paneli dikeyde ortalar; içerik uzunsa otomatik olarak yukarıdan kaydırılır. */
+        .auth-form-side > div {
+            width: 100%;
+            max-width: 430px;
+            margin: auto;
+            flex: 0 0 auto;
+        }
+        #accountModal .account-modal-close {
+            top: clamp(16px, 2.4vw, 26px);
+            right: clamp(16px, 2.4vw, 26px);
+            z-index: 9;
+            width: 38px;
+            height: 38px;
+            color: rgba(255, 255, 255, 0.92);
+            background: rgba(255, 255, 255, 0.12);
+            border-color: rgba(255, 255, 255, 0.28);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+        }
+        #accountModal .account-modal-close:hover {
+            color: #fff;
+            border-color: rgba(255, 255, 255, 0.6);
+            background: rgba(255, 255, 255, 0.2);
+        }
+        .auth-visual-side {
+            position: relative;
+            overflow: hidden;
+            background: radial-gradient(120% 120% at 78% 18%, #3a0d1c 0%, #180812 46%, #0a050b 100%);
+            isolation: isolate;
+        }
+        .auth-waves {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+        .auth-visual-brand {
+            position: absolute;
+            left: clamp(22px, 3.4vw, 46px);
+            bottom: clamp(22px, 3.4vw, 46px);
+            z-index: 3;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            font-family: var(--mono);
+            font-weight: 700;
+            font-size: clamp(0.72rem, 1vw, 0.95rem);
+            letter-spacing: 0.32em;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, 0.94);
+            text-shadow: 0 2px 24px rgba(0, 0, 0, 0.6);
+            pointer-events: none;
+        }
+        .auth-visual-brand::before {
+            content: '';
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: var(--accent);
+            box-shadow: 0 0 0 6px rgba(255, 65, 108, 0.14), 0 0 20px 5px rgba(255, 75, 43, 0.55);
+        }
+        @media (max-width: 860px) {
+            #accountModal .auth-shell {
+                grid-template-columns: 1fr;
+                grid-template-rows: minmax(170px, 26vh) 1fr;
+            }
+            .auth-visual-side { order: -1; }
+            .auth-form-side { padding: 30px 22px 44px; }
+            #accountModal .account-modal-close { top: 14px; right: 14px; }
+        }
+        @media (max-width: 420px) {
+            .auth-visual-brand { letter-spacing: 0.22em; font-size: 0.68rem; }
+        }
+        /* Giriş ekranı açıkken yüzen AI balonunu ve panelini gizle. */
+        body.account-open .ai-fab,
+        body.account-open .ai-panel { display: none !important; }
+
         .form-control {
             background: rgba(255, 255, 255, 0.03);
             border: 1px solid var(--line);
@@ -1911,9 +2016,10 @@
 
         <!-- Hesap / Giriş-Kayıt / Cihazım Modalı -->
         <div class="account-modal-overlay" id="accountModal" onclick="closeAccountModalOutside(event)">
-            <div class="account-modal-box">
+            <div class="account-modal-box auth-shell">
                 <button class="account-modal-close" onclick="closeAccountModal()" aria-label="Kapat" data-i18n-aria="closeAria">&times;</button>
 
+                <div class="auth-form-side">
                 <div id="accountLoginBox">
                     <div class="account-panel">
                         <h3 class="account-panel-title" data-i18n="accountLoginTitle">Hesabına Giriş Yap</h3>
@@ -1946,7 +2052,7 @@
                             <p><a href="#" class="account-link" onclick="show2faStep(false); return false;" data-i18n="backLink">Geri dön</a></p>
                             <p id="twoFactorError" style="color: var(--danger); font-size: 0.85rem; display: none;"></p>
                         </form>
-                        <div style="display: flex; justify-content: space-between; margin-top: 12px;">
+                        <div id="accountLoginLinks" style="display: flex; justify-content: space-between; margin-top: 12px;">
                             <a href="#" onclick="toggleForgotPasswordBox(event)" class="account-link" data-i18n="forgotLink">Şifremi unuttum</a>
                             <a href="#" onclick="openAccountModal('register'); return false;" class="account-link" data-i18n="noAccountLink">Hesabın yok mu? Kayıt ol</a>
                         </div>
@@ -1957,6 +2063,7 @@
                             </div>
                             <button type="submit" class="main-cta" style="opacity: 0.85;" data-i18n="sendResetBtn">Sıfırlama Talebi Gönder</button>
                             <p id="forgotPasswordMsg" style="font-size: 0.85rem; display: none;"></p>
+                            <p style="margin-top: 12px;"><a href="#" onclick="toggleForgotPasswordBox(event); return false;" class="account-link" data-i18n="backLink">Geri dön</a></p>
                         </form>
                     </div>
                 </div>
@@ -2026,6 +2133,12 @@
                         </form>
                     </div>
                 </div>
+                </div><!-- /auth-form-side -->
+
+                <aside class="auth-visual-side">
+                    <canvas id="authWaves" class="auth-waves" aria-hidden="true"></canvas>
+                    <div class="auth-visual-brand">TECHNO STUDIOS</div>
+                </aside>
             </div>
         </div>
 
@@ -2512,10 +2625,18 @@
             const registerForm = document.getElementById('registerForm');
             const forgotForm = document.getElementById('forgotPasswordForm');
             if (registerForm) registerForm.style.display = (view === 'register') ? 'flex' : 'none';
-            if (forgotForm) forgotForm.style.display = (view === 'forgot') ? 'flex' : 'none';
             if (view === 'login' || view === 'register' || view === 'forgot') show2faStep(false);
+            // "Şifremi unuttum" görünümünde giriş formu ve alt bağlantılar gizlenir.
+            const loginForm = document.getElementById('loginForm');
+            const loginLinks = document.getElementById('accountLoginLinks');
+            const forgotView = view === 'forgot';
+            if (loginForm) loginForm.style.display = forgotView ? 'none' : 'flex';
+            if (loginLinks) loginLinks.style.display = forgotView ? 'none' : 'flex';
+            if (forgotForm) forgotForm.style.display = forgotView ? 'flex' : 'none';
 
             modal.classList.add('active');
+            document.body.classList.add('account-open');
+            if (window.__authWaves) window.__authWaves.start();
 
             if (view === 'login' || view === 'register' || view === 'forgot') {
                 const oauthView = view === 'register' ? 'register' : 'login';
@@ -2528,11 +2649,92 @@
         function closeAccountModal() {
             const modal = document.getElementById('accountModal');
             if (modal) modal.classList.remove('active');
+            document.body.classList.remove('account-open');
+            if (window.__authWaves) window.__authWaves.stop();
         }
 
         function closeAccountModalOutside(event) {
             if (event.target.id === 'accountModal') closeAccountModal();
         }
+
+        // --- Giriş ekranı: sağ taraftaki dalgalı animasyon (canvas) ---
+        (function initAuthWaves() {
+            const canvas = document.getElementById('authWaves');
+            if (!canvas || !canvas.getContext) return;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return;
+            const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+            let w = 0, h = 0, dpr = 1, raf = 0, t = 0, running = false;
+
+            function resize() {
+                const r = canvas.getBoundingClientRect();
+                w = Math.max(1, r.width);
+                h = Math.max(1, r.height);
+                dpr = Math.min(window.devicePixelRatio || 1, 2);
+                canvas.width = Math.round(w * dpr);
+                canvas.height = Math.round(h * dpr);
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            }
+
+            // Bir dalga katmanını çizer: iki sinüsün toplamı ile akışkan bir eğri.
+            function layer(yBase, amp, len, phase, speed) {
+                ctx.beginPath();
+                ctx.moveTo(0, h);
+                for (let x = 0; x <= w; x += 6) {
+                    const y = yBase
+                        + Math.sin((x / len) + phase + t * speed) * amp
+                        + Math.sin((x / (len * 0.45)) - phase * 1.7 + t * speed * 1.6) * amp * 0.35;
+                    ctx.lineTo(x, y);
+                }
+                ctx.lineTo(w, h);
+                ctx.closePath();
+            }
+
+            function frame() {
+                if (reduce) t = 0; else t += 0.012;
+                ctx.clearRect(0, 0, w, h);
+                const bg = ctx.createLinearGradient(0, 0, w, h);
+                bg.addColorStop(0, '#160812');
+                bg.addColorStop(0.55, '#1d0a15');
+                bg.addColorStop(1, '#0a050b');
+                ctx.fillStyle = bg;
+                ctx.fillRect(0, 0, w, h);
+                const glow = ctx.createRadialGradient(w * 0.78, h * 0.2, 0, w * 0.78, h * 0.2, Math.max(w, h) * 0.7);
+                glow.addColorStop(0, 'rgba(255, 75, 43, 0.32)');
+                glow.addColorStop(0.4, 'rgba(255, 65, 108, 0.12)');
+                glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                ctx.fillStyle = glow;
+                ctx.fillRect(0, 0, w, h);
+                const bands = [
+                    { y: h * 0.66, amp: h * 0.05, len: w * 0.30, ph: 0.0, sp: 0.9, c: 'rgba(255, 75, 43, 0.16)' },
+                    { y: h * 0.74, amp: h * 0.07, len: w * 0.24, ph: 1.6, sp: 1.15, c: 'rgba(255, 65, 108, 0.16)' },
+                    { y: h * 0.82, amp: h * 0.06, len: w * 0.36, ph: 3.1, sp: 0.8, c: 'rgba(249, 212, 35, 0.10)' },
+                    { y: h * 0.90, amp: h * 0.05, len: w * 0.20, ph: 4.4, sp: 1.35, c: 'rgba(255, 120, 80, 0.18)' }
+                ];
+                for (let i = 0; i < bands.length; i++) {
+                    const L = bands[i];
+                    layer(L.y, L.amp, L.len, L.ph, L.sp);
+                    ctx.fillStyle = L.c;
+                    ctx.fill();
+                }
+                if (!reduce) raf = requestAnimationFrame(frame);
+            }
+
+            window.__authWaves = {
+                start: function () {
+                    if (running) return;
+                    resize();
+                    running = true;
+                    cancelAnimationFrame(raf);
+                    frame();
+                },
+                stop: function () {
+                    running = false;
+                    cancelAnimationFrame(raf);
+                }
+            };
+            window.addEventListener('resize', function () { if (running) resize(); });
+        })();
 
         let twoFaChallenge = null;
 
@@ -2556,6 +2758,7 @@
                 enableAdminMode();
                 setHeaderAuthButtons(false);
                 activateTab('accounts');
+                closeAccountModal();
                 return;
             }
 
@@ -2632,10 +2835,16 @@
         }
 
         function toggleForgotPasswordBox(e) {
-            e.preventDefault();
-            document.getElementById('registerForm').style.display = 'none';
+            if (e) e.preventDefault();
+            const loginForm = document.getElementById('loginForm');
+            const loginLinks = document.getElementById('accountLoginLinks');
             const box = document.getElementById('forgotPasswordForm');
-            box.style.display = box.style.display === 'none' ? 'flex' : 'none';
+            if (!box) return;
+            const showForgot = box.style.display === 'none' || box.style.display === '';
+            if (showForgot) show2faStep(false);
+            if (loginForm) loginForm.style.display = showForgot ? 'none' : 'flex';
+            if (loginLinks) loginLinks.style.display = showForgot ? 'none' : 'flex';
+            box.style.display = showForgot ? 'flex' : 'none';
         }
 
         function toggleRegisterBox(e) {
