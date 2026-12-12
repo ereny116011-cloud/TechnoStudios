@@ -112,11 +112,21 @@ WiFiClient appClient;
 
 // ------------------------- ISINMA / DEBOUNCE AYARLARI -------------------------
 const unsigned long GAS_WARMUP_MS          = 60UL * 1000UL;
-const int           GAS_CONFIRM_COUNT      = 3;
-const unsigned long GAS_CONFIRM_INTERVAL_MS = 200;
+// Esik asildiginda kac ms kesintisiz yuksek okunursa alarm verilsin.
+// Eski kod 3 x 200 ms = 600 ms bekliyordu; ortalama bir yangin dumani
+// saniyeler icinde yukseldigi icin 150 ms yeterli ve guvenli.
+const unsigned long GAS_CONFIRM_MS         = 150;
+// Hizli yukselis (duman patlamasi) algilama: son 1.2 s icinde 600 ADC artis.
+// Esik 4000'e ulasmadan da ortalama bir yangini yakalar.
+const int           GAS_RISE_BUF_SIZE      = 24;    // 24 x 50 ms = 1.2 s
+const unsigned long GAS_RISE_SAMPLE_MS     = 50;
+const int           GAS_RISE_DELTA         = 600;
+const int           GAS_RISE_FLOOR         = 1000;
 unsigned long bootTime = 0;
-int gasAboveCount = 0;
-unsigned long lastGasConfirmCheck = 0;
+unsigned long gasAboveSince = 0;
+unsigned long lastGasRiseSample = 0;
+int gasRiseBuf[GAS_RISE_BUF_SIZE];
+int gasRiseIdx = 0;
 
 // ------------------------- HTTP ZAMANLAMASI -------------------------
 unsigned long lastTelemetrySend = 0;
@@ -217,7 +227,8 @@ void handleSerialCommands();
 void readDhtIfDue();
 void handleRFID();
 void checkGasAndMaybeAlarm();
-void triggerAlarm();
+void resetGasDetection();
+void triggerAlarm(const char* reason);
 void silenceAlarm(const char* source);
 void updateCountdown();
 void checkIfGasCleared();
@@ -741,6 +752,7 @@ void setup() {
   Serial.println(deviceKeyStr());
 
   bootTime = millis();
+  resetGasDetection();
 
   // Eslestirme penceresi: kart acildiktan sonra 10 dk key/token yazilabilir
   openPairing(PAIRING_BOOT_WINDOW_MS);
@@ -757,6 +769,27 @@ void setup() {
 }
 
 // ==========================================================================
+// 3 ornek alip ortadaki degeri dondurur: tek karelik ADC sicramalarini eler,
+// gercek duman yukselisini ise geciktirmez (ornekler ayni dongude alinir).
+int readGasMedian() {
+  int a = analogRead(MQ2_PIN);
+  int b = analogRead(MQ2_PIN);
+  int c = analogRead(MQ2_PIN);
+  if (a > b) { int t = a; a = b; b = t; }
+  if (b > c) { int t = b; b = c; c = t; }
+  if (a > b) { int t = a; a = b; b = t; }
+  return b;
+}
+
+// Gaz algilama durumunu sifirlar (alarm sonrasi / gaz temizlendiginde).
+void resetGasDetection() {
+  gasAboveSince = 0;
+  lastGasRiseSample = millis();
+  gasRiseIdx = 0;
+  // Tamponu mevcut degerle doldur: 0'lar sahte "yukselis" uretmesin.
+  for (int i = 0; i < GAS_RISE_BUF_SIZE; i++) gasRiseBuf[i] = lastGasValue;
+}
+
 void loop() {
   handleAppConnection();
   handleSerialCommands();
@@ -767,7 +800,7 @@ void loop() {
   serviceWifiConnect();      // Wi-Fi baglantisini beklemeden yurut
   maybeReconnectWifi();
 
-  lastGasValue = analogRead(MQ2_PIN);
+  lastGasValue = readGasMedian();
   readDhtIfDue();
 
   // --- Sunucu isleri: sadece kuyruga birakilir, bekleme yok ---
@@ -819,26 +852,47 @@ void readDhtIfDue() {
 
 void checkGasAndMaybeAlarm() {
   unsigned long now = millis();
+  int g = lastGasValue;
 
-  if (lastGasValue >= GAS_THRESHOLD) {
-    if (now - lastGasConfirmCheck >= GAS_CONFIRM_INTERVAL_MS) {
-      lastGasConfirmCheck = now;
-      gasAboveCount++;
+  // 1) Mutlak esik: GAS_THRESHOLD'i GAS_CONFIRM_MS boyunca kesintisiz asarsa alarm.
+  if (g >= GAS_THRESHOLD) {
+    if (gasAboveSince == 0) gasAboveSince = now ? now : 1;
+    if (now - gasAboveSince >= GAS_CONFIRM_MS) {
+      triggerAlarm("ESIK");
+      return;
     }
   } else {
-    gasAboveCount = 0;
+    gasAboveSince = 0;
   }
 
-  if (gasAboveCount >= GAS_CONFIRM_COUNT) {
-    gasAboveCount = 0;
-    triggerAlarm();
+  // 2) Hizli yukselis: son 1.2 s'nin en dusuk degerine gore 600+ ADC artis.
+  //    Boylece esik 4000'e ulasmadan da ortalama bir yanginin duman
+  //    patlamasi aninda yakalanir; pencere sinirinda kacmaz.
+  if (now - lastGasRiseSample >= GAS_RISE_SAMPLE_MS) {
+    lastGasRiseSample = now;
+    gasRiseBuf[gasRiseIdx] = g;
+    gasRiseIdx = (gasRiseIdx + 1) % GAS_RISE_BUF_SIZE;
+  }
+  int low = 4095;
+  for (int i = 0; i < GAS_RISE_BUF_SIZE; i++) {
+    if (gasRiseBuf[i] < low) low = gasRiseBuf[i];
+  }
+  if (g >= GAS_RISE_FLOOR && (g - low) >= GAS_RISE_DELTA) {
+    triggerAlarm("HIZLI_ARTIS");
+    return;
   }
 }
 
-void triggerAlarm() {
+void triggerAlarm(const char* reason) {
   currentState = STATE_ALARM;
-  Serial.print("ALARM: Gaz/duman esigi asildi! Okunan: ");
+  Serial.print("ALARM: ");
+  Serial.print(reason);
+  Serial.print("  Gaz: ");
   Serial.println(lastGasValue);
+  resetGasDetection();
+  // Alarmi buluta/telefona gecikmeden ulastir: bir sonraki dongude
+  // telemetri hemen gonderilir (5 sn'lik periyodu beklemez).
+  lastTelemetrySend = 0;
   notifyApp("ALARM:GAZ");
 }
 
@@ -899,6 +953,7 @@ void updateCountdown() {
       notifyApp("DURUM:GAZ_HALA_YUKSEK");
     } else {
       currentState = STATE_NORMAL;
+      resetGasDetection();
       notifyApp("DURUM:NORMAL");
     }
   }
@@ -907,6 +962,7 @@ void updateCountdown() {
 void checkIfGasCleared() {
   if (lastGasValue < (GAS_THRESHOLD - GAS_CLEAR_MARGIN)) {
     currentState = STATE_NORMAL;
+    resetGasDetection();
     notifyApp("DURUM:NORMAL");
   } else {
     currentState = STATE_ALARM;
