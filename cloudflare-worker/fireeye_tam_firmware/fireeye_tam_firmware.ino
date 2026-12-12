@@ -787,7 +787,9 @@ void resetGasDetection() {
   lastGasRiseSample = millis();
   gasRiseIdx = 0;
   // Tamponu mevcut degerle doldur: 0'lar sahte "yukselis" uretmesin.
-  for (int i = 0; i < GAS_RISE_BUF_SIZE; i++) gasRiseBuf[i] = lastGasValue;
+  // Boot'ta henuz okuma yoksa 4095 ile doldur; ilk 1.2 s yanlis alarm olmaz.
+  int seed = (lastGasValue > 0) ? lastGasValue : 4095;
+  for (int i = 0; i < GAS_RISE_BUF_SIZE; i++) gasRiseBuf[i] = seed;
 }
 
 void loop() {
