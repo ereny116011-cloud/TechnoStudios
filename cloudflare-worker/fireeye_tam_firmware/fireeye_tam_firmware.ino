@@ -707,9 +707,9 @@ void setup() {
   // --- RTC ---
   rtcOk = rtc.begin();
   if (!rtcOk) {
-    Serial.println("[3/8] RTC bulunamadi!");
+    Serial.println("[3/8] RTC bulunamadi -> saat NTP/internetten alinacak");
   } else {
-    Serial.println("[3/8] RTC hazir");
+    Serial.println("[3/8] RTC hazir (NTP ile senkron tutulacak)");
   }
 
   // --- DHT11 ---
@@ -942,10 +942,39 @@ int countdownRemainingSec() {
 }
 
 // NTP'den gelen sistem saatini epoch ms olarak verir; saat yoksa 0.
+// RTC yoksa sistem saati (NTP) kullanilir; RTC varsa ve gecerliyse o kullanilir.
 unsigned long long epochMsNow() {
   time_t t = time(nullptr);
-  if (t < 1600000000) return 0;   // 2020'den once -> saat senkron degil
-  return (unsigned long long)t * 1000ULL;
+  if (t >= 1600000000) return (unsigned long long)t * 1000ULL;   // NTP (UTC epoch)
+
+  if (rtcOk) {
+    DateTime r = rtc.now();
+    if (r.year() >= 2024) {
+      // RTC yerel saat tutuyor (NTP senkronunda getLocalTime ile yaziliyor).
+      long long utc = (long long)r.unixtime() - (long long)GMT_OFFSET_SEC;
+      return (unsigned long long)utc * 1000ULL;
+    }
+  }
+  return 0;
+}
+
+// LCD icin guncel saati sec: RTC varsa RTC, yoksa NTP/sistem saati.
+// Saat hic yoksa false doner (ekranda --:-- gosterilir).
+bool displayNow(DateTime &out) {
+  if (rtcOk) {
+    DateTime r = rtc.now();
+    if (r.year() >= 2024) {
+      out = r;
+      return true;
+    }
+  }
+  time_t t = time(nullptr);
+  if (t < 1600000000) return false;
+  struct tm lt;
+  if (!localtime_r(&t, &lt)) return false;
+  out = DateTime(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday,
+                 lt.tm_hour, lt.tm_min, lt.tm_sec);
+  return true;
 }
 
 void updateCountdown() {
@@ -1422,9 +1451,8 @@ void drawPairingScreen() {
 }
 
 void drawNormalScreen() {
-  if (rtcOk) {
-    DateTime now = rtc.now();
-
+  DateTime now;
+  if (displayNow(now)) {
     lcd.setCursor(0, 0);
     lcd.print("Saat : ");
     printTwoDigits(now.hour());   lcd.print(":");
@@ -1439,10 +1467,11 @@ void drawNormalScreen() {
     lcd.print(now.year());
     lcd.print("   ");
   } else {
+    // RTC yok ve NTP henuz gelmediyse hata yerine bos saat goster.
     lcd.setCursor(0, 0);
-    lcd.print("RTC HATASI          ");
+    lcd.print("Saat : --:--:--    ");
     lcd.setCursor(0, 1);
-    lcd.print("                    ");
+    lcd.print("Tarih: --/--/----   ");
   }
 
   lcd.setCursor(0, 2);
